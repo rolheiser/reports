@@ -71,6 +71,27 @@ def P(s):
     return value if value.tzinfo is not None else value.replace(tzinfo=dt.timezone.utc)
 
 
+def progress_at_cutoff(row, snap, historical):
+    """Keep first-open evidence and discard activity that cannot be dated to the cut."""
+    row = dict(row)
+    updated = P(row.get('updated_at'))
+    if updated is not None and updated > snap:
+        row['status'] = 'started'
+    histories = {}
+    for block, messages in (row.get('ai_exercise_histories') or {}).items():
+        confirmed = []
+        for message in messages or []:
+            sent = P(message.get('sent_at'))
+            if (sent is not None and sent <= snap) or (
+                sent is None and not historical and updated is not None and updated <= snap
+            ):
+                confirmed.append(message)
+        if confirmed:
+            histories[block] = confirmed
+    row['ai_exercise_histories'] = histories
+    return row
+
+
 def load(p):
     return json.load(open(p, encoding='utf-8'))
 
@@ -109,6 +130,7 @@ def main():
 
     people = []
     unknown_ai_lessons = collections.Counter()
+    lessons_updated_after_cutoff = 0
     for x in asg:
         if x['status'] == 'canceled' or (x.get('created_at') and P(x['created_at']) > snap):
             continue
@@ -119,6 +141,8 @@ def main():
         lp = os.path.join(raw, f'lp_{x["id"]}.json')
         prog = load(lp)['progress'] if os.path.exists(lp) else eng_lessons.get(x['id'], [])
         prog = [p for p in prog if P(p['created_at']) <= snap]
+        lessons_updated_after_cutoff += sum(P(p['updated_at']) > snap for p in prog)
+        prog = [progress_at_cutoff(p, snap, a.historical) for p in prog]
         byl = {p['lesson_id']: p for p in prog}
         unknown_ai_lessons.update(
             row['lesson_id'] for row in byl.values()
@@ -132,7 +156,7 @@ def main():
         p = dict(aid=x['id'], name=name, email=u.get('email'), status=status,
                  position=ov.get('position', {}).get(name, ''),
                  first=min((p_['created_at'] for p_ in prog), key=P, default=None),
-                 last=max((p_['updated_at'] for p_ in prog), key=P, default=None),
+                 last=max((p_['updated_at'] for p_ in prog if P(p_['updated_at']) <= snap), key=P, default=None),
                  completed_at=x.get('completed_at') if completed else None,
                  deadline=x.get('deadline_at'), pct=pct_, cert=x.get('certificate_number') if completed and not a.historical else None,
                  tools_done=sum(moddone[mi] for mi in tool_mods), survey_done=moddone[survey_mod],
@@ -147,7 +171,10 @@ def main():
                 break
         p['last_module'] = k
         for p_ in prog:
-            d = (P(p_['updated_at']) - P(p_['created_at'])).total_seconds()
+            updated = P(p_['updated_at'])
+            if updated > snap:
+                continue
+            d = (updated - P(p_['created_at'])).total_seconds()
             p['times'].append((p_['lesson_id'], d))
         sv = byl.get(SURVEY_LESSON)
         ans = {k_: v for k_, v in (sv or {}).get('answers', {}).items() if P(v.get('answered_at', '1970-01-01T00:00:00')) <= snap}
@@ -186,6 +213,7 @@ def main():
     M['qa'] = {
         'exam_source': 'unavailable_for_historical_cutoff' if a.historical else 'provided_export',
         'unknown_ai_lesson_progress_counts': dict(unknown_ai_lessons),
+        'lessons_updated_after_cutoff': lessons_updated_after_cutoff,
     }
     N = len(people)
     done = [p for p in people if p['status'] == 'completed']
@@ -208,6 +236,7 @@ def main():
     # тест
     tt = [p for p in done if p['tool_test']]
     M['test_n'] = len([p for p in done if p['pct'] is not None])
+    M['test_completed_n'] = None if a.historical else M['test_n']
     M['test_avg'] = st.mean(p['pct'] for p in done if p['pct'] is not None) if M['test_n'] else None
     M['cert'] = dict(gold=sum(1 for p in done if p['pct'] is not None and p['pct'] >= 80),
                      std=sum(1 for p in done if p['pct'] is not None and 40 <= p['pct'] < 80),
@@ -292,7 +321,7 @@ def main():
             return any(any(m_['role'] == 'user' for h in (p['_byl'].get(l, {}).get('ai_exercise_histories') or {}).values() for m_ in h)
                        for l in ai)
         gt = [min((P(p['_byl'][l]['updated_at']) - P(p['_byl'][l]['created_at'])).total_seconds(), CAP)
-              for p in base for l in gm if l in p['_byl']]
+              for p in base for l in gm if l in p['_byl'] and P(p['_byl'][l]['updated_at']) <= snap]
         gt = [x for x in gt if x >= SKIM]
         prac.append(dict(base=len(base), ai_open=sum(1 for p in base if any(l in p['_byl'] for l in ai)),
                          ai_started=sum(1 for p in base if started_ai(p)),

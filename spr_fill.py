@@ -90,6 +90,9 @@ class Report:
         if M['test_avg'] is not None:
             self.put(sl, 'F03_value', comma(M['test_avg']) + '%'); run_color(get(sl, 'F03_value'), COL[lvl(M['test_avg'], 'group')])
             self.put(sl, 'F03_base', f'у {M["test_n"]} {plural(M["test_n"], "участника", "участников", "участников")}, выполнивших тест')
+        elif M.get('test_completed_n', 0) is None:
+            self.put(sl, 'F03_value', 'Нет данных')
+            self.put(sl, 'F03_base', 'итоговый балл на дату среза недоступен')
         if M['self_avg'] is not None:
             self.put(sl, 'I02_value', pct(M['self_avg'])); run_color(get(sl, 'I02_value'), COL[lvl(M['self_avg'], 'group')])
             self.put(sl, 'I02_base', f'индекс изменений в работе, {M["self_n"]} {plural(M["self_n"], "ответ", "ответа", "ответов")}')
@@ -186,9 +189,13 @@ class Report:
                                              else f'Курс завершили {M["done"]} из {N} назначенных участников')
         self.put(sl, 'title', title)
         self.put(sl, 'base_line', f'из {N} назначенных · {M["snap_txt"]}')
+        test_completed = M.get('test_completed_n', M['test_n'])
+        test_status = ('Нет данных', 'о выполнении финального теста на дату среза')
+        if test_completed is not None:
+            test_status = (f'{test_completed} из {M["done"]}', 'завершивших выполнили финальный тест')
         items = [(f'{M["started"]} из {N}', 'приступили к прохождению'),
                  (f'{M["done"]} из {N}', 'завершили курс — от назначенных'),
-                 (f'{M["test_n"]} из {M["done"]}', 'завершивших выполнили финальный тест')]
+                 test_status]
         if inproc:
             if len(inproc) == 1:
                 p = inproc[0]
@@ -243,7 +250,8 @@ class Report:
 
     def funnel(self):
         M = self.M; sl = self.S('funnel'); base = M['started']
-        names = self.TOOLS + ['Оценка обучения', 'Финальный тест']
+        test_unknown = M.get('test_completed_n', 0) is None
+        names = self.TOOLS + ['Оценка обучения', 'Завершили курс' if test_unknown else 'Финальный тест']
         prev = base
         for i, (nm, v) in enumerate(zip(names, M['funnel']), 1):
             loss = v < prev
@@ -265,6 +273,10 @@ class Report:
                  ' все 10 инструментов и выполнили тест'.replace('выполнили', 'выполнил' if M['done'] % 10 == 1 and M['done'] % 100 != 11 else 'выполнили'))
         auto = (f'Все {base} {plural(base, "приступивший прошел", "приступивших прошли", "приступивших прошли")} каждый модуль курса '
                 f'и {"выполнил" if base == 1 else "выполнили"} финальный тест') if lost == 0 else None
+        if test_unknown:
+            self.put(sl, 'A04_label', plural(M['done'], 'участник завершил', 'участника завершили',
+                                             'участников завершили') + ' курс')
+            auto = None
         self.put(sl, 'sub', self.t('funnel', 'sub') or auto)
         self.put(sl, 'so_what', self.t('funnel', 'so_what'))
         self.foot(sl, f'база — {base} {plural(base, "приступивший", "приступивших", "приступивших")}. Шаг пройден, если завершены все '
