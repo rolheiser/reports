@@ -65,7 +65,10 @@ MSK = dt.timezone(dt.timedelta(hours=3))
 
 
 def P(s):
-    return dt.datetime.fromisoformat(s[:19] + '+00:00') if s else None
+    if not s:
+        return None
+    value = dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
+    return value if value.tzinfo is not None else value.replace(tzinfo=dt.timezone.utc)
 
 
 def load(p):
@@ -80,9 +83,13 @@ def main():
     ap.add_argument('--overrides', help='JSON: {"pct": {"ФИО": 81.0}, "position": {"ФИО": "должность"}}')
     ap.add_argument('--out', required=True)
     ap.add_argument('--dialogs')
+    ap.add_argument('--historical', action='store_true',
+                    help='не использовать текущие баллы, сертификаты и разбивку теста для исторического среза')
     a = ap.parse_args()
     raw = a.raw
     snap = dt.datetime.fromisoformat(a.snap)
+    if snap.tzinfo is None:
+        ap.error('--snap должен содержать часовой пояс')
     ov = load(a.overrides) if a.overrides else {}
 
     course = load(os.path.join(raw, 'course.json'))
@@ -101,8 +108,9 @@ def main():
     survey_mod = [mi for mi, m in enumerate(mods) if any(l['id'] == SURVEY_LESSON for l in m['lessons'])][0]
 
     people = []
+    unknown_ai_lessons = collections.Counter()
     for x in asg:
-        if x['status'] == 'canceled':
+        if x['status'] == 'canceled' or (x.get('created_at') and P(x['created_at']) > snap):
             continue
         u = users.get(x['user_id'], {'name': f'user {x["user_id"]}', 'email': ''})
         name = ' '.join(u['name'].replace(' ', ' ').split())
@@ -112,17 +120,21 @@ def main():
         prog = load(lp)['progress'] if os.path.exists(lp) else eng_lessons.get(x['id'], [])
         prog = [p for p in prog if P(p['created_at']) <= snap]
         byl = {p['lesson_id']: p for p in prog}
+        unknown_ai_lessons.update(
+            row['lesson_id'] for row in byl.values()
+            if row['lesson_id'] not in ltype and row.get('ai_exercise_histories')
+        )
         done_at = P(x.get('completed_at'))
         completed = x['status'] == 'completed' and done_at and done_at <= snap
         status = 'completed' if completed else ('in_progress' if prog else 'not_started')
         moddone = [bool(m['lessons']) and all(byl.get(l['id'], {}).get('status') == 'completed' for l in m['lessons']) for m in mods]
-        pct_ = ov.get('pct', {}).get(name, x.get('exam_score_percent')) if completed else None
+        pct_ = ov.get('pct', {}).get(name, x.get('exam_score_percent')) if completed and not a.historical else None
         p = dict(aid=x['id'], name=name, email=u.get('email'), status=status,
                  position=ov.get('position', {}).get(name, ''),
                  first=min((p_['created_at'] for p_ in prog), default=None),
                  last=max((p_['updated_at'] for p_ in prog), default=None),
                  completed_at=x.get('completed_at') if completed else None,
-                 deadline=x.get('deadline_at'), pct=pct_, cert=x.get('certificate_number') if completed else None,
+                 deadline=x.get('deadline_at'), pct=pct_, cert=x.get('certificate_number') if completed and not a.historical else None,
                  tools_done=sum(moddone[mi] for mi in tool_mods), survey_done=moddone[survey_mod],
                  last_module=None, self=None, self_pts=None, self_t=None, nps=None, nps_old=None, open={},
                  tool_test=None, q=None, times=[])
@@ -156,7 +168,7 @@ def main():
             for k_, q in OPEN_Q.items():
                 if q in ans and (ans[q].get('text') or '').strip():
                     p['open'][k_] = ans[q]['text'].strip()
-        if completed and x['id'] in exam:
+        if completed and not a.historical and x['id'] in exam:
             q = exam[x['id']]
             p['q'] = q
             p['tool_test'] = [100 * sum(q[4 * i:4 * i + 4]) / 23 for i in range(10)]
@@ -171,6 +183,10 @@ def main():
     M = dict(org=eng['organization']['name'], course=course['title'], snap=snap.isoformat(),
              snap_txt=snap.astimezone(MSK).strftime('%d.%m.%Y, %H:%M') + (':%02d' % snap.second if snap.second else '') + ' МСК',
              tools=TOOLS, self_questions=SELF_QUESTIONS)
+    M['qa'] = {
+        'exam_source': 'unavailable_for_historical_cutoff' if a.historical else 'provided_export',
+        'unknown_ai_lesson_progress_counts': dict(unknown_ai_lessons),
+    }
     N = len(people)
     done = [p for p in people if p['status'] == 'completed']
     started = [p for p in people if p['status'] != 'not_started']
@@ -306,6 +322,8 @@ def main():
     json.dump(M, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     if a.dialogs:
         json.dump(dialogs, open(a.dialogs, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    if unknown_ai_lessons:
+        print('ПРОВЕРИТЬ: записи ИИ вне структуры курса:', sum(unknown_ai_lessons.values()))
     print(f"{M['org']}: назначено {N}, приступили {len(started)}, завершили {len(done)}; тест {M['test_avg']}; "
           f"самооценка {M['self_avg']} ({M['self_n']}); NPS {M['nps']}; диалогов {len(dialogs)}")
 
