@@ -131,8 +131,8 @@ def main():
         pct_ = ov.get('pct', {}).get(name, x.get('exam_score_percent')) if completed and not a.historical else None
         p = dict(aid=x['id'], name=name, email=u.get('email'), status=status,
                  position=ov.get('position', {}).get(name, ''),
-                 first=min((p_['created_at'] for p_ in prog), default=None),
-                 last=max((p_['updated_at'] for p_ in prog), default=None),
+                 first=min((p_['created_at'] for p_ in prog), key=P, default=None),
+                 last=max((p_['updated_at'] for p_ in prog), key=P, default=None),
                  completed_at=x.get('completed_at') if completed else None,
                  deadline=x.get('deadline_at'), pct=pct_, cert=x.get('certificate_number') if completed and not a.historical else None,
                  tools_done=sum(moddone[mi] for mi in tool_mods), survey_done=moddone[survey_mod],
@@ -194,7 +194,7 @@ def main():
              in_progress=[p['no'] for p in people if p['status'] == 'in_progress'],
              not_started=[p['no'] for p in people if p['status'] == 'not_started'])
     # даты проекта
-    firsts = sorted(p['first'] for p in started)
+    firsts = sorted((p['first'] for p in started if p['first']), key=P)
     dl = [p['deadline'] for p in people if p['deadline']]
     M['start'] = firsts[0] if firsts else None
     M['deadline'] = max(dl) if dl else None
@@ -279,8 +279,8 @@ def main():
     M['t_exam_n'] = len(ex_t)
     # темп
     M['first_dates'] = firsts
-    M['done_dates'] = sorted(p['completed_at'] for p in done)
-    M['dur_weeks'] = [(P(p['completed_at']) - P(p['first'])).days / 7 for p in done]
+    M['done_dates'] = sorted((p['completed_at'] for p in done), key=P)
+    M['dur_weeks'] = [(P(p['completed_at']) - P(p['first'])).days / 7 for p in done if p['first']]
     # практика по инструментам (база — дошедшие до модуля)
     prac, dialogs = [], []
     ai_opens = ai_ans = 0

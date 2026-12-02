@@ -34,11 +34,14 @@ class MetricsSmokeTest(unittest.TestCase):
         ]
         lesson = {"lesson_id": lesson_id, "status": "completed",
                   "created_at": before, "updated_at": before}
+        old_ai = {**lesson, "lesson_id": "retired-ai", "ai_exercise_histories": {
+            "prompt": [{"role": "user", "content": "Тестовая реплика"}],
+        }}
         engagement = {
             "organization": {"name": "Тестовая организация"},
             "users": [],
             "assignments": [
-                {"id": 1, "lessons": [lesson]},
+                {"id": 1, "lessons": [lesson, old_ai]},
                 {"id": 2, "lessons": [lesson]},
                 {"id": 3, "lessons": [{**lesson, "created_at": after, "updated_at": after}]},
             ],
@@ -70,3 +73,5 @@ class MetricsSmokeTest(unittest.TestCase):
 
         self.assertEqual((metrics["N"], metrics["started"], metrics["done"]), (3, 2, 1))
         self.assertEqual(metrics["test_avg"], 80)
+        self.assertEqual(metrics["qa"]["unknown_ai_lesson_progress_counts"], {"retired-ai": 1})
+        self.assertEqual(metrics["ai_opens"], 0)
