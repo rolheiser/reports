@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+.env
+.env.*
+raw/
+outputs/
+charts/
+*.json
+*.pptx
+*.xlsx
+*.pdf
+*.zip
