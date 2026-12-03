@@ -79,3 +79,18 @@ python3 build_template_v5.py etalon.pptx template.pptx --replacements replacemen
   `respondent_n` для каждой строки вопросов, а для раздела трудностей —
   проверенное число уникальных участников в `slides.barriers.respondent_n`.
   Отдельное сообщение или диалог не заменяет участника.
+
+## Ссылки после импорта в Google Slides
+
+Google Slides при импорте PPTX назначает ссылкам цвет темы и подчеркивание.
+После импорта получите JSON этой презентации через `presentations.get` и
+подготовьте запрос на восстановление цвета текста:
+
+```sh
+python3 spr_slides_links.py < presentation.json > links-batch.json
+```
+
+Выполните запросы из `links-batch.json` через `presentations.batchUpdate` для
+той же презентации. Если список запросов пуст, обновление не нужно. Перед
+передачей проверьте сохранение переходов и отсутствие синего цвета и
+подчеркивания, добавленных при импорте.
