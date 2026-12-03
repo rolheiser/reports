@@ -225,10 +225,16 @@ def layout_status_blocks(s, vals):
     for k in keys:
         b, v, l = get(s, f'block_{k}'), get(s, f'block_{k}_value'), get(s, f'block_{k}_label')
         place(b, y=y, h=hs[k])
+        inset = v.left - b.left
+        for shape in (v, l):
+            shape.width = b.width - 2 * inset
+        # Keep both text boxes within short blocks after import to Google Slides.
+        place(v, h=min(1.45, hs[k] - 1.03))
+        place(l, h=0.65)
         if hs[k] >= 9:      # большой блок: число по центру, как в эталоне
             v.top = C(y + hs[k] / 2 - 1.1); l.top = C(y + hs[k] / 2 + 0.6)
         else:
-            v.top = C(y + 0.35); l.top = C(y + 0.35 + 1.6)
+            v.top = C(y + 0.35); l.top = C(y + min(1.95, hs[k] - 0.83))
         y += hs[k] + gap
 
 

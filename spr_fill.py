@@ -21,6 +21,7 @@ import datetime as dt
 
 from pptx import Presentation
 from pptx.opc.package import XmlPart
+from pptx.enum.text import PP_ALIGN
 
 sys.path.insert(0, os.path.dirname(__file__))
 from spr_common import *  # noqa
@@ -117,11 +118,32 @@ class Report:
             sections = (sections[0], 'Результаты · слайды {s:test}–{s:test_tools}', sections[2])
             if M['self_n'] >= 5 and M.get('tool_test') and M.get('tool_self'):
                 sections = (sections[0], sections[1], 'Самооценка и практика · слайд {s:zones}')
-        findings = self.t('main', 'findings', []) or [
-            {'head': f'Курс завершили {M["done"]} из {N}',
-             'text': f'К обучению приступили {M["started"]} участников'},
+        progress = M['started'] - M['done']
+        pending = N - M['started']
+        defaults = [
+            {'section': sections[0], 'head': f'Курс завершили {M["done"]} из {N}',
+             'text': f'В процессе — {progress}, еще не начали — {pending}.'},
+            {'section': 'Темп · слайд {s:pace}', 'head': f'К обучению приступили {M["started"]} участников',
+             'text': 'Динамика по периодам показана на слайде темпа.'},
         ]
+        if M['test_n'] >= MIN_METRIC_N and M['test_avg'] is not None:
+            defaults.append({'section': sections[1], 'head': f'Средний балл — {pct(M["test_avg"])}',
+                             'text': f'База — {M["test_n"]} подтвержденных работ.'})
+        elif M.get('funnel'):
+            defaults.append({'section': 'Модули · слайд {s:funnel}',
+                             'head': f'Первый модуль: {M["funnel"][0]} из {M["started"]}',
+                             'text': 'База — участники, приступившие к курсу.'})
+        findings = self.t('main', 'findings', []) or []
+        findings = findings + defaults[len(findings):]
         actions = self.t('main', 'actions', [])
+        if self.T.get('report_kind') == 'interim':
+            if has(sl, 'static_187'):
+                self.put(sl, 'static_187', 'На что обратить внимание')
+            actions = [
+                {'text': f'Еще не начали: {pending} из {N}', 'ref': 'см. слайд {s:status}'},
+                {'text': f'Еще проходят курс: {progress}', 'ref': 'см. слайд {s:funnel}'},
+                {'text': 'Динамика стартов и завершений', 'ref': 'см. слайд {s:pace}'},
+            ]
         for i, section in enumerate(sections, 1):
             finding = findings[i - 1] if i <= len(findings) else None
             self.put(sl, f'finding{i}_section', finding.get('section', section) if finding else '')
@@ -213,8 +235,20 @@ class Report:
         sl = self.S('measure')
         refs = {1: ('status', 'time'), 2: ('nps', None), 3: ('barriers', 'voices'), 4: ('test', 'test_tools'),
                 5: ('self', 'zones'), 6: ('practice', 'ai_ex')}
+        open_n = sum(bool(p.get('open')) for p in self.people)
+        bases = {2: (self.M.get('nps') or {}).get('n', 0), 3: open_n,
+                 4: self.M['test_n'], 5: self.M['self_n']}
         for i, (a, b) in refs.items():
-            self.put(sl, f'src{i}_slides', f'Слайды {{s:{a}}}–{{e:{b}}}' if b else f'Слайд {{s:{a}}}')
+            keys = [key for key in (a, b) if key and self.slides(key)]
+            if keys:
+                label = (f'Слайды {{s:{keys[0]}}}–{{e:{keys[-1]}}}'
+                         if len(keys) > 1 or len(self.slides(keys[0])) > 1 else f'Слайд {{s:{keys[0]}}}')
+            else:
+                n = bases.get(i, 0)
+                label = 'Нет данных' if n == 0 else (
+                    'База меньше 5' if n < MIN_METRIC_N else 'Раздел не включен'
+                )
+            self.put(sl, f'src{i}_slides', label)
         set_text(get(sl, 'foot'), f'Все цифры отчета — на {self.M["snap_txt"]}; база указана внизу каждого слайда')
 
     def status(self):
@@ -258,7 +292,8 @@ class Report:
                     rm(get(sl, f'item{i}_{part}'))
             else:
                 self.put(sl, f'item{i}_value', it[0]); self.put(sl, f'item{i}_label', it[1])
-        self.put(sl, 'so_what', self.t('status', 'so_what'))
+        self.put(sl, 'so_what', self.t('status', 'so_what') or
+                 f'Курс завершили {M["done"]}. Продолжают {len(inproc)}, еще не начали {len(nost)}.')
         y = cm(get(sl, 'item1_dot').top)
         gap = 0.55 if len(shown) <= 3 else 0.4
         for i in shown:
@@ -297,7 +332,19 @@ class Report:
             prefix = '≥' if minimum else ''
             self.put(sl, f'step{i:02d}_name', nm)
             self.put(sl, f'step{i:02d}_value', f'{prefix}{v} из {base}')
-            run_color(get(sl, f'step{i:02d}_value'), ORANGE if loss else BLUE)
+            value = get(sl, f'step{i:02d}_value')
+            name = get(sl, f'step{i:02d}_name')
+            track = get(sl, f'step{i:02d}_track')
+            right = track.left + track.width
+            place(value, x=cm(right) - 2.25, w=2.25)
+            place(name, w=cm(value.left - name.left) - 0.12)
+            run_size(name, 12)
+            run_size(value, 12)
+            for para in value.text_frame.paragraphs:
+                para.alignment = PP_ALIGN.RIGHT
+            run_color(value, ORANGE if loss else BLUE)
+            if has(sl, f'step{i:02d}_num'):
+                run_color(get(sl, f'step{i:02d}_num'), '8293A5')
             bar = get(sl, f'step{i:02d}_bar'); fill(bar, ORANGE if loss else BLUE)
             tr = get(sl, f'step{i:02d}_track')
             bar.width = max(int(tr.width * v / base) if base else 0, C(0.24))
@@ -336,27 +383,43 @@ class Report:
         M = self.M; sl = self.S('pace')
         self.put(sl, 'sub', self.t('pace', 'sub'))
         self.put(sl, 'A04_value', str(M['done'])); self.put(sl, 'A04_label', f'из {M["N"]} завершили курс')
-        for k in ('C02', 'C03', 'C04'):
-            v = self.t('pace', k)
-            if v:
-                self.put(sl, f'{k}_block', v)
-        self.put(sl, 'so_what', self.t('pace', 'so_what'))
+        cutoff = CH.P(M['snap'])
+        recent = cutoff - dt.timedelta(days=7)
+        counts = {key: sum(recent < CH.P(stamp) <= cutoff for stamp in M.get(key, []))
+                  for key in ('first_dates', 'done_dates')}
+        defaults = {
+            'C02': ['За последние 7 дней', f'Начали курс — {counts["first_dates"]}, завершили — {counts["done_dates"]}.'],
+            'C03': ['Пока не начали', f'{M["N"] - M["started"]} из {M["N"]} назначенных.'],
+            'C04': ['Продолжают обучение', f'{M["started"] - M["done"]} из {M["started"]} начавших.'],
+        }
+        for k, value in defaults.items():
+            self.put(sl, f'{k}_block', self.t('pace', k) or value)
+        insight = ('Все участники начали курс. Теперь темп виден по завершениям.'
+                   if M['N'] and M['started'] == M['N']
+                   else f'За неделю курс начали {counts["first_dates"]}. Еще не начали {M["N"] - M["started"]} человек.')
+        self.put(sl, 'so_what', self.t('pace', 'so_what') or insight)
         y = 6.5
         for k in ('C02', 'C03', 'C04'):
             b = get(sl, f'{k}_block'); h = shape_text_height(b)
-            place(b, y=y, h=h + 0.05); y += h + 0.4
-        sw = get(sl, 'so_what'); hs = shape_text_height(sw)
-        y = max(y + 0.1, 19.1 - (hs + 1.35))
-        place(get(sl, 'so_what_box'), y=y, h=hs + 1.35)
-        place(get(sl, 'so_what_head'), y=y + 0.32); place(sw, y=y + 1.02, h=hs + 0.05)
-        if y + hs + 1.35 > 19.2:
-            WARN.append('Темп: левая колонка не помещается — сократить блоки «Старт», «Курс проходят», «Последние завершения» или вывод')
+            place(b, y=y, h=h + 0.05); y += h + 0.35
+        sw = get(sl, 'so_what')
+        hs = shape_text_height(sw)
+        panel = get(sl, 'static_464')
+        box = get(sl, 'so_what_box')
+        inset = box.left - panel.left
+        bottom = cm(panel.top + panel.height - inset)
+        top = bottom - hs - 1.35
+        place(box, y=top, h=hs + 1.35)
+        place(get(sl, 'so_what_head'), y=top + 0.32)
+        place(sw, y=top + 1.02, h=hs + 0.05)
+        if y + 0.15 > top:
+            WARN.append('Темп: блоки слева пересекаются — сократить текст или вывод')
         series = self.ch.get('pace_series', {})
         unit = self.ch.get('pace_unit', 'day')
         labels = {'starts': 'Старты', 'finishes': 'Завершения'}
         chart = get(sl, 'chart_pace')
         if series and self.ch.get('pace_months'):
-            title = ' и '.join(labels[key] for key in series)
+            title = ' и '.join(labels[key] for key in series).capitalize()
             self.put(sl, 'chart_title', title)
             replace_picture(sl, chart, self.chart('chart_pace.png'))
         else:
@@ -741,6 +804,9 @@ class Report:
         self.foot(sl, V.get('foot', ''))
 
     def recs(self):
+        if self.T.get('report_kind') == 'interim':
+            self.drop('recs')
+            return
         Rr = self.T.get('slides', {}).get('recs', {})
         sl = self.S('recs')
         self.put(sl, 'sub', Rr.get('sub') or '')
@@ -961,10 +1027,11 @@ class Report:
 
     def run(self, charts_dir):
         self.charts_dir = charts_dir
-        for f in (self.title, self.main, self.passport, self.people_slide, self.measure, self.status, self.funnel, self.pace,
+        for f in (self.title, self.main, self.passport, self.people_slide, self.status, self.funnel, self.pace,
                   self.time, self.results, self.nps, self.test, self.test_tools, self.self_slide, self.zones, self.practice,
                   self.ai, self.barriers, self.voices, self.recs, self.matrix, self.hard, self.selfq):
             f()
+        self.measure()
         self.resolve_refs()
         normalize_presentation_text(self.prs)
         self.qc()
