@@ -84,6 +84,9 @@ class Report:
         kind = 'Промежуточный отчет' if self.T.get('report_kind') == 'interim' else 'Итоговый отчет'
         self.put(sl, 'report_type', f'{kind} для {self.T["client"]}')
         self.put(sl, 'snapshot_date', self.DATA)
+        for paragraph in get(sl, 'course_title').text_frame.paragraphs:
+            for run in paragraph.runs:
+                run.font.bold = True
 
     def main(self):
         sl = self.S('main'); M = self.M; N = M['N']
