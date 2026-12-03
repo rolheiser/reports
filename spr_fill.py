@@ -253,10 +253,12 @@ class Report:
         test_unknown = M.get('test_completed_n', 0) is None
         names = self.TOOLS + ['Оценка обучения', 'Завершили курс' if test_unknown else 'Финальный тест']
         prev = base
-        for i, (nm, v) in enumerate(zip(names, M['funnel']), 1):
-            loss = v < prev
+        minimum_steps = M.get('funnel_minimum', [False] * len(M['funnel']))
+        for i, (nm, v, minimum) in enumerate(zip(names, M['funnel'], minimum_steps), 1):
+            loss = v < prev and not minimum
+            prefix = '≥' if minimum else ''
             self.put(sl, f'step{i:02d}_name', nm)
-            self.put(sl, f'step{i:02d}_value', f'{v} из {base}')
+            self.put(sl, f'step{i:02d}_value', f'{prefix}{v} из {base}')
             run_color(get(sl, f'step{i:02d}_value'), ORANGE if loss else BLUE)
             bar = get(sl, f'step{i:02d}_bar'); fill(bar, ORANGE if loss else BLUE)
             tr = get(sl, f'step{i:02d}_track')
@@ -277,10 +279,13 @@ class Report:
             self.put(sl, 'A04_label', plural(M['done'], 'участник завершил', 'участника завершили',
                                              'участников завершили') + ' курс')
             auto = None
+        if any(minimum_steps):
+            auto = 'По отдельным шагам подтвержден только минимум'
         self.put(sl, 'sub', self.t('funnel', 'sub') or auto)
         self.put(sl, 'so_what', self.t('funnel', 'so_what'))
         self.foot(sl, f'база — {base} {plural(base, "приступивший", "приступивших", "приступивших")}. Шаг пройден, если завершены все '
-                      'уроки модуля; оранжевым — шаг, на котором число участников уменьшилось.')
+                      'уроки модуля; оранжевым — подтвержденное снижение.'
+                      + (' ≥ — подтвержденный минимум из-за обновлений после среза.' if any(minimum_steps) else ''))
 
     def pace(self):
         M = self.M; sl = self.S('pace')

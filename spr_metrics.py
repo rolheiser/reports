@@ -131,6 +131,7 @@ def main():
     people = []
     unknown_ai_lessons = collections.Counter()
     lessons_updated_after_cutoff = 0
+    undated_survey_answers_excluded = 0
     for x in asg:
         if x['status'] == 'canceled' or (x.get('created_at') and P(x['created_at']) > snap):
             continue
@@ -141,7 +142,9 @@ def main():
         lp = os.path.join(raw, f'lp_{x["id"]}.json')
         prog = load(lp)['progress'] if os.path.exists(lp) else eng_lessons.get(x['id'], [])
         prog = [p for p in prog if P(p['created_at']) <= snap]
-        lessons_updated_after_cutoff += sum(P(p['updated_at']) > snap for p in prog)
+        late_lessons = [p for p in prog if P(p['updated_at']) > snap]
+        lessons_updated_after_cutoff += len(late_lessons)
+        late_completed = {p['lesson_id'] for p in late_lessons if p['status'] == 'completed'}
         prog = [progress_at_cutoff(p, snap, a.historical) for p in prog]
         byl = {p['lesson_id']: p for p in prog}
         unknown_ai_lessons.update(
@@ -152,6 +155,12 @@ def main():
         completed = x['status'] == 'completed' and done_at and done_at <= snap
         status = 'completed' if completed else ('in_progress' if prog else 'not_started')
         moddone = [bool(m['lessons']) and all(byl.get(l['id'], {}).get('status') == 'completed' for l in m['lessons']) for m in mods]
+        possible_lessons = late_completed | {lid for lid, row in byl.items() if row['status'] == 'completed'}
+        mod_uncertain = [
+            not confirmed and bool(module['lessons'])
+            and all(lesson['id'] in possible_lessons for lesson in module['lessons'])
+            for module, confirmed in zip(mods, moddone)
+        ]
         pct_ = ov.get('pct', {}).get(name, x.get('exam_score_percent')) if completed and not a.historical else None
         p = dict(aid=x['id'], name=name, email=u.get('email'), status=status,
                  position=ov.get('position', {}).get(name, ''),
@@ -176,8 +185,17 @@ def main():
                 continue
             d = (updated - P(p_['created_at'])).total_seconds()
             p['times'].append((p_['lesson_id'], d))
-        sv = byl.get(SURVEY_LESSON)
-        ans = {k_: v for k_, v in (sv or {}).get('answers', {}).items() if P(v.get('answered_at', '1970-01-01T00:00:00')) <= snap}
+        sv = byl.get(SURVEY_LESSON) or {}
+        ans = {}
+        for key, answer in (sv.get('answers') or {}).items():
+            answered_at = P(answer.get('answered_at'))
+            if answered_at is None:
+                if a.historical or key == NPS_Q or P(sv['updated_at']) > snap:
+                    undated_survey_answers_excluded += 1
+                    continue
+            elif answered_at > snap:
+                continue
+            ans[key] = answer
         if ans:
             pts = [(3 - ans[q]['selected_indexes'][0]) if q in ans and ans[q].get('selected_indexes') else None for q in SURV_Q]
             got = [v for v in pts if v is not None]
@@ -188,7 +206,7 @@ def main():
                 for i in range(10):
                     v = [z for z in pts[2 * i:2 * i + 2] if z is not None]
                     p['self_t'].append(100 * sum(v) / (3 * len(v)) if v else None)
-            if NPS_Q in ans:
+            if NPS_Q in ans and ans[NPS_Q].get('selected_indexes'):
                 idx = ans[NPS_Q]['selected_indexes'][0]; when = P(ans[NPS_Q]['answered_at'])
                 p['nps_old'] = when < NPS_CUT
                 p['nps'] = NPS_OLD[idx] if p['nps_old'] else 10 - idx
@@ -201,6 +219,8 @@ def main():
             p['tool_test'] = [100 * sum(q[4 * i:4 * i + 4]) / 23 for i in range(10)]
         # ИИ-переписка
         p['_byl'] = byl
+        p['_possible_tools_done'] = p['tools_done'] + sum(mod_uncertain[mi] for mi in tool_mods)
+        p['_survey_uncertain'] = mod_uncertain[survey_mod]
         people.append(p)
 
     people.sort(key=lambda z: z['name'])
@@ -214,6 +234,7 @@ def main():
         'exam_source': 'unavailable_for_historical_cutoff' if a.historical else 'provided_export',
         'unknown_ai_lesson_progress_counts': dict(unknown_ai_lessons),
         'lessons_updated_after_cutoff': lessons_updated_after_cutoff,
+        'undated_survey_answers_excluded': undated_survey_answers_excluded,
     }
     N = len(people)
     done = [p for p in people if p['status'] == 'completed']
@@ -233,6 +254,10 @@ def main():
     fun.append(sum(1 for p in started if p['survey_done']))
     fun.append(len(done))
     M['funnel'] = fun
+    M['funnel_minimum'] = [
+        any(p['tools_done'] <= i < p['_possible_tools_done'] for p in started)
+        for i in range(10)
+    ] + [any(p['_survey_uncertain'] for p in started), False]
     # тест
     tt = [p for p in done if p['tool_test']]
     M['test_n'] = len([p for p in done if p['pct'] is not None])
