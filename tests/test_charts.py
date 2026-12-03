@@ -1,6 +1,9 @@
 import unittest
+from io import BytesIO
 
-from spr_charts import pace_bins, pace_series
+from PIL import Image
+
+from spr_charts import gauge, pace_bins, pace_series
 
 
 class PaceBinsTest(unittest.TestCase):
@@ -33,3 +36,13 @@ class PaceBinsTest(unittest.TestCase):
                          {"finishes": 1})
         metrics["done_dates"] = []
         self.assertEqual(pace_series(metrics)[1], {})
+
+class GaugeTest(unittest.TestCase):
+    def test_white_track_with_transparent_canvas_and_green_value(self):
+        output = BytesIO()
+        gauge(76.6, output)
+        image = Image.open(output).convert("RGBA")
+        self.assertEqual(image.getpixel((0, 0))[3], 0)
+        colors = {color for _, color in image.getcolors(image.width * image.height)}
+        self.assertIn((255, 255, 255, 255), colors)
+        self.assertIn((103, 173, 65, 255), colors)
