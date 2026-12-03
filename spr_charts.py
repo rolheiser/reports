@@ -12,6 +12,8 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager as fm
 from matplotlib.patches import Rectangle, Wedge
 
+from spr_metrics import MSK, P
+
 CM = 1 / 2.54
 DPI = 300
 ORANGE, BLUE, INK, INK2, GRID = '#FE9204', '#1A659E', '#121212', '#555555', '#D6DDE6'
@@ -35,20 +37,20 @@ def _save(fig, path, **kw):
 def pace_bins(done_dates, start, snap):
     """Правило шага (решение 08.10.2026): если от старта до последнего завершения больше 4 недель — недели,
     иначе — дни. Подпись — дата начала периода. Возвращает (labels, counts, unit)."""
-    P = lambda s: dt.datetime.fromisoformat(s[:19]).date()
-    s0 = P(start)
-    last = max([P(x) for x in done_dates] + [s0])
+    s0 = P(start).astimezone(MSK).date()
+    dates = [P(value).astimezone(MSK).date() for value in done_dates]
+    last = max(dates + [s0])
     span = (last - s0).days
     unit = 'week' if span > 28 else 'day'
     if unit == 'week':
         s0 = s0 - dt.timedelta(days=s0.weekday())
         n = (last - s0).days // 7 + 1
         starts = [s0 + dt.timedelta(days=7 * i) for i in range(n)]
-        counts = [sum(1 for x in done_dates if s <= P(x) < s + dt.timedelta(days=7)) for s in starts]
+        counts = [sum(1 for day in dates if s <= day < s + dt.timedelta(days=7)) for s in starts]
     else:
         n = span + 1
         starts = [s0 + dt.timedelta(days=i) for i in range(n)]
-        counts = [sum(1 for x in done_dates if P(x) == s) for s in starts]
+        counts = [dates.count(s) for s in starts]
     return [s.strftime('%d.%m') for s in starts], counts, unit, starts
 
 
