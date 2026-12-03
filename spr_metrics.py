@@ -162,7 +162,7 @@ def main():
             for module, confirmed in zip(mods, moddone)
         ]
         pct_ = ov.get('pct', {}).get(name, x.get('exam_score_percent')) if completed and not a.historical else None
-        p = dict(aid=x['id'], name=name, email=u.get('email'), status=status,
+        p = dict(aid=x['id'], anonymous=x['user_id'] == 0, name=name, email=u.get('email'), status=status,
                  position=ov.get('position', {}).get(name, ''),
                  first=min((p_['created_at'] for p_ in prog), key=P, default=None),
                  last=max((p_['updated_at'] for p_ in prog if P(p_['updated_at']) <= snap), key=P, default=None),
@@ -306,10 +306,9 @@ def main():
                 cnt[i] += 1
         M['weak3'] = sorted(([i, c] for i, c in cnt.items()), key=lambda z: (-z[1], z[0]))
     # время
-    tot = sorted(sum(min(d, CAP) for _, d in p['times']) / 3600 for p in done)
-    M['time_total'] = tot
+    M['time_total'] = sorted(sum(min(d, CAP) for _, d in p['times']) / 3600 for p in done if p['times'])
     def med_type(tp):
-        v, sk, n = [], 0, 0
+        v, sk, n, participants = [], 0, 0, set()
         for p in done:
             for l, d in p['times']:
                 if ltype.get(l) != tp:
@@ -318,6 +317,8 @@ def main():
                 if d < SKIM:
                     sk += 1; continue
                 v.append(min(d, CAP))
+                participants.add(p['aid'])
+        M[f't_{tp}_n'] = len(participants)
         return [st.median(v) / 60 if v else None, sk, n]
     M['t_theory'], M['t_ai'], M['t_game'] = med_type('theory'), med_type('ai'), med_type('game')
     M['n_theory_lessons'] = sum(1 for t in ltype.values() if t == 'theory')
@@ -345,13 +346,14 @@ def main():
         def started_ai(p):
             return any(any(m_['role'] == 'user' for h in (p['_byl'].get(l, {}).get('ai_exercise_histories') or {}).values() for m_ in h)
                        for l in ai)
-        gt = [min((P(p['_byl'][l]['updated_at']) - P(p['_byl'][l]['created_at'])).total_seconds(), CAP)
+        game_intervals = [(p['aid'], min((P(p['_byl'][l]['updated_at']) - P(p['_byl'][l]['created_at'])).total_seconds(), CAP))
               for p in base for l in gm if l in p['_byl'] and P(p['_byl'][l]['updated_at']) <= snap]
-        gt = [x for x in gt if x >= SKIM]
+        gt = [duration for _, duration in game_intervals if duration >= SKIM]
+        gtime_n = len({aid for aid, duration in game_intervals if duration >= SKIM})
         prac.append(dict(base=len(base), ai_open=sum(1 for p in base if any(l in p['_byl'] for l in ai)),
                          ai_started=sum(1 for p in base if started_ai(p)),
                          game=sum(1 for p in base if any(l in p['_byl'] for l in gm)),
-                         gtime=st.median(gt) / 60 if gt else None))
+                         gtime=st.median(gt) / 60 if gt else None, gtime_n=gtime_n))
         for ex_i, l in enumerate(ai, 1):
             for p in base:
                 if l not in p['_byl']:
@@ -363,6 +365,14 @@ def main():
                 for b, msgs in h.items():
                     dialogs.append(dict(no=p['no'], name=p['name'], tool=TOOLS[t], module=t + 1, exercise=ex_i, of=len(ai),
                                         lesson=l, block=b, msgs=[[m_['role'], m_['content']] for m_ in msgs]))
+    exercise_people = collections.defaultdict(set)
+    for dialog in dialogs:
+        if any(role == 'user' for role, _ in dialog['msgs']):
+            exercise_people[dialog['lesson'], dialog['block']].add(dialog['no'])
+    M['ai_exercise_bases'] = [
+        {'lesson': lesson, 'block': block, 'n': len(participants)}
+        for (lesson, block), participants in sorted(exercise_people.items())
+    ]
     M['prac'] = prac; M['ai_opens'] = ai_opens; M['ai_answered'] = ai_ans
     M['ai_exercises_per_tool'] = [sum(1 for l in m['lessons'] if ltype[l['id']] == 'ai') for m in (mods[i] for i in tool_mods)]
     # участники (без служебных полей)

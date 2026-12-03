@@ -78,7 +78,7 @@ class HistoricalReportTest(unittest.TestCase):
         self.assertEqual(self.metrics["funnel"][0], 0)
         self.assertEqual(self.metrics["ai_opens"], 1)
         self.assertEqual(self.metrics["ai_answered"], 0)
-        self.assertEqual(self.metrics["time_total"], [0.0])
+        self.assertEqual(self.metrics["time_total"], [])
         self.assertEqual(self.metrics["qa"]["lessons_updated_after_cutoff"], 2)
         self.assertEqual([dialog["msgs"] for dialog in self.dialogs],
                          [[["assistant", "Вопрос"]]])
@@ -99,7 +99,8 @@ class HistoricalReportTest(unittest.TestCase):
             shape = slide.shapes.add_textbox(Cm(1), Cm(2), Cm(8), Cm(1))
             shape.name = name
             shape.text = "Текст шаблона"
-        Report(deck, self.metrics, {}, {}).funnel()
+        with patch("spr_fill.shape_text_height", return_value=0.5):
+            Report(deck, self.metrics, {}, {}).funnel()
         output = BytesIO()
         deck.save(output)
         output.seek(0)

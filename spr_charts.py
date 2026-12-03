@@ -13,6 +13,7 @@ from matplotlib import font_manager as fm
 from matplotlib.patches import Rectangle, Wedge
 
 from spr_metrics import MSK, P
+from spr_common import MIN_METRIC_N, MIN_PERCENT_N
 
 CM = 1 / 2.54
 DPI = 300
@@ -52,6 +53,59 @@ def pace_bins(done_dates, start, snap):
         starts = [s0 + dt.timedelta(days=i) for i in range(n)]
         counts = [dates.count(s) for s in starts]
     return [s.strftime('%d.%m') for s in starts], counts, unit, starts
+
+
+def pace_series(metrics):
+    """Возвращает ряды событий по одним и тем же календарным периодам."""
+    def calendar_date(stamp):
+        return P(stamp).astimezone(MSK).date()
+
+    starts = [calendar_date(x) for x in (metrics.get('first_dates') or [])]
+    finishes = [calendar_date(x) for x in (metrics.get('done_dates') or [])]
+    everyone_started = metrics['N'] > 0 and metrics['started'] == metrics['N']
+    series = {}
+    if starts and not everyone_started:
+        series['starts'] = starts
+    if finishes and (everyone_started or len(finishes) >= MIN_METRIC_N):
+        series['finishes'] = finishes
+    if not series:
+        return [], {}, 'day', []
+
+    first = min(day for group in series.values() for day in group)
+    last = calendar_date(metrics['snap'])
+    span = (last - first).days + 1
+    if span <= 21:
+        unit, step = 'day', 1
+    else:
+        unit = 'week'
+        first -= dt.timedelta(days=first.weekday())
+        weeks = (last - first).days // 7 + 1
+        step = 7 * ((weeks + 20) // 21)
+    periods = [first + dt.timedelta(days=i) for i in range(0, (last - first).days + 1, step)]
+    counts = {name: [sum(start <= day < start + dt.timedelta(days=step) for day in days)
+                     for start in periods] for name, days in series.items()}
+    return [day.strftime('%d.%m') for day in periods], counts, unit, periods
+
+
+def plot_pace(labels, series, path):
+    if len(series) == 1:
+        name, values = next(iter(series.items()))
+        bars(labels, values, path, colors=[BLUE if name == 'starts' else ORANGE] * len(labels))
+        return
+    fig, ax = plt.subplots(figsize=(16.4 * CM, 12.9 * CM), dpi=DPI)
+    for offset, (name, values) in zip((-0.19, 0.19), series.items()):
+        group = ax.bar([i + offset for i in range(len(labels))], values, width=0.36,
+                       color=BLUE if name == 'starts' else ORANGE,
+                       label='Старты' if name == 'starts' else 'Завершения')
+        ax.bar_label(group, labels=[str(n) if n else '' for n in values], padding=3, fontsize=9)
+    ax.set_xticks(range(len(labels)), labels, rotation=45 if len(labels) > 10 else 0)
+    ax.set_ylim(0, 1.27 * max(max(values) for values in series.values()))
+    ax.set_axisbelow(True)
+    ax.yaxis.grid(True, color=GRID, linewidth=0.7)
+    ax.legend(loc='upper right', frameon=False)
+    ax.spines[['top', 'right']].set_visible(False)
+    fig.tight_layout()
+    _save(fig, path)
 
 
 def months_span(starts):
@@ -103,8 +157,11 @@ def nps_ring(pro, pas, det, path, size=(5.8, 5.8)):
         span = 360 * k / n
         g = gap if k < n else 0
         ax.add_patch(Wedge((0, 0), 1.08, a - span + g / 2, a - g / 2, width=0.17, color=c, lw=0)); a -= span
-    ax.text(0, 0, f'+{nps}' if nps > 0 else f'{nps}'.replace('-', '−'), ha='center', va='center', fontsize=36,
-            fontweight='bold', color=GREEN if nps > 0 else ORANGE)
+    if n >= MIN_PERCENT_N:
+        ax.text(0, 0, f'+{nps}' if nps > 0 else f'{nps}'.replace('-', '−'), ha='center', va='center',
+                fontsize=36, fontweight='bold', color=GREEN if nps > 0 else ORANGE)
+    else:
+        ax.text(0, 0, str(n), ha='center', va='center', fontsize=34, fontweight='bold', color=INK)
     ax.set_xlim(-1.15, 1.15); ax.set_ylim(-1.15, 1.15); ax.set_aspect('equal'); ax.axis('off')
     fig.subplots_adjust(0, 0, 1, 1)
     _save(fig, path)
@@ -132,11 +189,12 @@ def build_all(M, outdir):
     """Все картинки отчета по metrics.json. Возвращает подписи для слайда темпа."""
     os.makedirs(outdir, exist_ok=True)
     info = {}
-    if M['done_dates']:
-        labels, counts, unit, starts = pace_bins(M['done_dates'], M['start'], M['snap'])
-        bars(labels, counts, os.path.join(outdir, 'chart_pace.png'))
-        info['pace_unit'] = unit
-        info['pace_months'] = months_span(starts)
+    labels, series, unit, periods = pace_series(M)
+    info['pace_series'] = series
+    info['pace_unit'] = unit
+    if len(periods) > 1:
+        plot_pace(labels, series, os.path.join(outdir, 'chart_pace.png'))
+        info['pace_months'] = months_span(periods)
     if M.get('nps'):
         n = M['nps']
         nps_ring(n['pro'], n['pas'], n['det'], os.path.join(outdir, 'chart_nps.png'))

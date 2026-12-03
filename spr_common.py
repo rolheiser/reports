@@ -15,6 +15,8 @@ R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 NS = {'a': A, 'p': P_NS, 'r': R_NS}
 CM = 360000
 NB = ' '
+MIN_METRIC_N = 5
+MIN_PERCENT_N = 15
 
 # ---------------------------------------------------------------- палитра (шаблон КК v4_2 + желтый, решение 12.10.2026)
 GREEN, YELLOW, RED = '67AD41', 'F3BF20', 'E05D4F'

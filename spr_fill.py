@@ -49,7 +49,10 @@ class Report:
         self.prs, self.M, self.T, self.ch = prs, M, T, charts
         self.DATA = f'Данные на {M["snap_txt"]}'
         self.people = M['people']
+        self.named_people = [p for p in self.people if not p.get('anonymous')]
+        self.has_anonymous = len(self.named_people) < len(self.people)
         self.TOOLS = M['tools']
+        self.template_slide_keys = {slide_key(slide) for slide in prs.slides}
 
     # ---------------------------------------------------------- доступ
     def slides(self, key):
@@ -90,25 +93,23 @@ class Report:
         if self.t('main', 'A04_base'):
             base = self.t('main', 'A04_base')
         self.put(sl, 'A04_base', base)
-        if M['test_avg'] is not None:
-            self.put(sl, 'F03_value', comma(M['test_avg']) + '%'); run_color(get(sl, 'F03_value'), COL[lvl(M['test_avg'], 'group')])
+        if M['test_avg'] is not None and M['test_n'] >= MIN_METRIC_N:
+            self.put(sl, 'F03_value', pct(M['test_avg'])); run_color(get(sl, 'F03_value'), COL[lvl(M['test_avg'], 'group')])
             self.put(sl, 'F03_base', f'у {M["test_n"]} {plural(M["test_n"], "участника", "участников", "участников")}, выполнивших тест')
         else:
-            self.put(sl, 'F03_value', 'Нет данных')
-            self.put(sl, 'F03_base', 'итоговый балл на дату среза недоступен')
-        if M['self_avg'] is not None:
+            self.status_card(sl, 'F03', M['started'], N, 'приступили к курсу', 'от назначенных')
+        if M['self_avg'] is not None and M['self_n'] >= MIN_METRIC_N:
             self.put(sl, 'I02_value', pct(M['self_avg'])); run_color(get(sl, 'I02_value'), COL[lvl(M['self_avg'], 'group')])
             self.put(sl, 'I02_base', f'индекс изменений в работе, {M["self_n"]} {plural(M["self_n"], "ответ", "ответа", "ответов")}')
         else:
-            self.put(sl, 'I02_value', 'Нет данных')
-            self.put(sl, 'I02_base', 'ответы на опрос недоступны')
-        if M['nps']:
+            self.status_card(sl, 'I02', M['started'] - M['done'], M['started'],
+                             'в процессе', 'от приступивших')
+        if M['nps'] and M['nps']['n'] >= MIN_PERCENT_N:
             n = M['nps']
             self.put(sl, 'G02_value', ('+' if n['score'] > 0 else '') + str(n['score']).replace('-', '−'))
             self.put(sl, 'G02_base', f'готовность рекомендовать курс, {n["n"]} {plural(n["n"], "ответ", "ответа", "ответов")}')
         else:
-            self.put(sl, 'G02_value', 'Нет данных')
-            self.put(sl, 'G02_base', 'ответы на вопрос NPS недоступны')
+            self.status_card(sl, 'G02', N - M['started'], N, 'еще не начали', 'от назначенных')
 
         sections = ('Прохождение · слайд {s:status}', 'Результаты',
                     'Самооценка и практика')
@@ -129,19 +130,30 @@ class Report:
             self.put(sl, f'action{i}', [action['text'], action.get('ref', '')] if action else '')
         self.foot(sl, '')
 
+    def status_card(self, slide, slot, count, total, label, base):
+        self.put(slide, f'{slot}_value', f'{count} из {total}' if total else str(count))
+        run_color(get(slide, f'{slot}_value'), BLUE)
+        self.put(slide, f'{slot}_label', label)
+        self.put(slide, f'{slot}_base', base if total else 'приступивших пока нет')
+
     def passport(self):
         sl = self.S('passport'); M = self.M
         start, end = D(M['start']), D(M['deadline'])
-        weeks = R((end - start).days / 7)
+        weeks = R((end - start).days / 7) if start and end else None
         self.put(sl, 'A01_value', str(M['N']))
         self.put(sl, 'audience', self.T['audience_gen'])
-        self.put(sl, 'duration', f'{weeks} {plural(weeks, "неделя", "недели", "недель")}')
-        self.put(sl, 'project_dates', f'{start:%d.%m.%Y} — {end:%d.%m.%Y}')
+        duration = f'{weeks} {plural(weeks, "неделя", "недели", "недель")}' if weeks is not None else '—'
+        self.put(sl, 'duration', duration)
+        self.put(sl, 'project_dates', ' — '.join(f'{date:%d.%m.%Y}' if date else '—' for date in (start, end)))
         self.put(sl, 'sub', self.t('passport', 'sub') or
-                 f'{M["N"]} {self.T["group_gen"]}, {weeks} {plural(weeks, "неделя", "недели", "недель")} дистанционного обучения')
+                 (f'{M["N"]} {self.T["group_gen"]}, {duration} дистанционного обучения'
+                  if weeks is not None else f'На курс назначены участники: {M["N"]}'))
         self.foot(sl, 'по списку назначений курса')
 
     def people_slide(self):
+        if self.has_anonymous and not self.named_people:
+            self.drop('people')
+            return
         M = self.M; sl = self.S('people')
         self.put(sl, 'title', self.t('people', 'title') or f'Участники обучения: {M["N"]} {self.T["group_gen"]}')
         self.put(sl, 'base_line', f'по списку назначений курса · {M["snap_txt"]}')
@@ -152,9 +164,12 @@ class Report:
         place(aud, h=h + 0.1)
         get(sl, 'h_read').top = aud.top + C(h + 0.55)
         get(sl, 'people_note').top = get(sl, 'h_read').top + C(0.9)
-        with_pos = any(p.get('position') for p in self.people)
+        if self.has_anonymous:
+            self.put(sl, 'title', 'Именные участники')
+            self.put(sl, 'base_line', f'{len(self.named_people)} из {M["N"]} участников · {M["snap_txt"]}')
+        with_pos = any(p.get('position') for p in self.named_people)
         per = 10 if with_pos else 12
-        self.paged_table(sl, 'people_table', self.people, per, self._people_row, header_fix=lambda tb_: cell_set(
+        self.paged_table(sl, 'people_table', self.named_people, per, self._people_row, header_fix=lambda tb_: cell_set(
             tb_.table.rows[0].cells[1], 'Участник и должность' if with_pos else 'Участник'))
 
     def _people_row(self, cells, p):
@@ -218,17 +233,19 @@ class Report:
                  (f'{M["done"]} из {N}', 'завершили курс — от назначенных'),
                  test_status]
         if inproc:
-            if len(inproc) == 1:
+            if len(inproc) == 1 and not self.has_anonymous:
                 p = inproc[0]
                 lab = f'{short_name(p["name"])} не {"завершила" if is_fem(p["name"]) else "завершил"} курс: ' + \
                       ('остался финальный тест' if p['last_module'] == 10 else f'остановился на модуле {p["last_module"] + 1}')
             else:
-                lab = 'не завершили курс, ' + ('' if len(inproc) > 5 else ', '.join(short_name(p['name']) for p in inproc))
+                lab = 'в процессе' if self.has_anonymous else 'не завершили курс, ' + (
+                    '' if len(inproc) > 5 else ', '.join(short_name(p['name']) for p in inproc)
+                )
             items.append((str(len(inproc)), lab.rstrip(', ')))
         else:
             items.append(None)
         if nost:
-            names = ', '.join(short_name(p['name']) for p in nost) if len(nost) <= 5 else ''
+            names = ', '.join(short_name(p['name']) for p in nost) if len(nost) <= 5 and not self.has_anonymous else ''
             items.append((str(len(nost)), ('не приступили к обучению' if len(nost) > 1 else
                                           ('не приступила к обучению' if is_fem(nost[0]['name']) else 'не приступил к обучению'))
                           + (f': {names}' if names else '')))
@@ -304,6 +321,13 @@ class Report:
             auto = 'По отдельным шагам подтвержден только минимум'
         self.put(sl, 'sub', self.t('funnel', 'sub') or auto)
         self.put(sl, 'so_what', self.t('funnel', 'so_what'))
+        explanation = get(sl, 'so_what')
+        if shape_text_height(explanation) > cm(explanation.height):
+            for paragraph in explanation.text_frame.paragraphs:
+                for run in paragraph.runs:
+                    size = run.font.size.pt if run.font.size else 14
+                    if size > 12:
+                        run.font.size = Pt(12)
         self.foot(sl, f'база — {base} {plural(base, "приступивший", "приступивших", "приступивших")}. Шаг пройден, если завершены все '
                       'уроки модуля; оранжевым — подтвержденное снижение.'
                       + (' ≥ — подтвержденный минимум из-за обновлений после среза.' if any(minimum_steps) else ''))
@@ -327,25 +351,36 @@ class Report:
         place(get(sl, 'so_what_head'), y=y + 0.32); place(sw, y=y + 1.02, h=hs + 0.05)
         if y + hs + 1.35 > 19.2:
             WARN.append('Темп: левая колонка не помещается — сократить блоки «Старт», «Курс проходят», «Последние завершения» или вывод')
-        unit = self.ch.get('pace_unit', 'week')
-        self.put(sl, 'chart_title', [[f'Завершения курса по {"неделям" if unit == "week" else "дням"}',
-                                      f' · {self.ch.get("pace_months", "")}']])
-        self.put(sl, 'chart_footnote', 'Подпись — дата начала недели.' if unit == 'week' else 'Подпись — дата.')
-        if os.path.exists(self.chart('chart_pace.png')):
-            replace_picture(sl, get(sl, 'chart_pace'), self.chart('chart_pace.png'))
-        self.foot(sl, f'база — {M["N"]} назначенных, по дате завершения курса')
+        series = self.ch.get('pace_series', {})
+        unit = self.ch.get('pace_unit', 'day')
+        labels = {'starts': 'Старты', 'finishes': 'Завершения'}
+        chart = get(sl, 'chart_pace')
+        if series and self.ch.get('pace_months'):
+            title = ' и '.join(labels[key] for key in series)
+            self.put(sl, 'chart_title', title)
+            replace_picture(sl, chart, self.chart('chart_pace.png'))
+        else:
+            rm(chart)
+            self.put(sl, 'chart_title', f'Начали {M["started"]} из {M["N"]}. Завершили {M["done"]}.')
+        note = f'Завершили {M["done"]} из {M["N"]}.'
+        if series and self.ch.get('pace_months'):
+            note += ' Подпись — начало периода.' if unit == 'week' else ' Подпись — дата.'
+            note += ' Последний период показан до среза.'
+        self.put(sl, 'chart_footnote', note)
+        self.foot(sl, f'база — {M["N"]} назначенных. Старт — первое открытие урока.')
 
     def chart(self, n):
         return os.path.join(self.charts_dir, n)
 
     def time(self):
         M = self.M; sl = self.S('time'); tt = M['time_total']
-        if not tt:
+        if len(tt) < MIN_METRIC_N:
+            self.drop('time')
             return
         med = st.median(tt)
         self.put(sl, 'sub', self.t('time', 'sub') or
                  f'Курс занимает около {R(med)} {plural(R(med), "часа", "часов", "часов")}' +
-                 (f', финальный тест — еще около {R(M["t_exam"] / 10) * 10} минут' if M.get('t_exam') else ''))
+                 (f', финальный тест — еще около {R(M["t_exam"] / 10) * 10} минут' if M.get('t_exam') and M.get('t_exam_n', 0) >= MIN_METRIC_N else ''))
         self.put(sl, 'so_what', self.t('time', 'so_what'))
         self.put(sl, 'D01_value', comma(med) + ' ч')
         if len(tt) >= 4:
@@ -353,26 +388,34 @@ class Report:
             self.put(sl, 'D01_iqr', self.t('time', 'D01_iqr') or f'у половины участников — от {comma(q[0])} до {comma(q[2])} ч')
         else:
             self.put(sl, 'D01_iqr', f'от {comma(min(tt))} до {comma(max(tt))} ч')
-        if M.get('t_exam'):
+        self.put(sl, 'T01_line', '')
+        if M.get('t_exam') and M.get('t_exam_n', 0) >= MIN_METRIC_N:
             self.put(sl, 'T01_line', [[f'Финальный тест — еще около {R(M["t_exam"] / 10) * 10} мин ',
                                        f'(медиана по {M["t_exam_n"]} {plural(M["t_exam_n"], "участнику", "участникам", "участникам")})']])
-        th, ai, gm = M['t_theory'], M['t_ai'], M['t_game']
-        self.put(sl, 'D02_value', f'{R(th[0])} мин'); self.put(sl, 'D02_sub', f'медиана по {M["n_theory_lessons"]} урокам')
-        self.put(sl, 'D03_value', f'{R(ai[0])} мин'); self.put(sl, 'D03_sub', f'медиана; пролистали {ai[1]} из {ai[2]}')
-        self.put(sl, 'K08_value', f'{R(gm[0])} мин'); self.put(sl, 'K08_sub', f'медиана; пролистали {gm[1]} из {gm[2]}')
-        self.foot(sl, f'база — {M["done"]} {plural(M["done"], "завершивший", "завершивших", "завершивших")} курс. Медиана: половина тратит '
-                      'меньше, половина — больше. Время урока — от открытия до последнего действия, не больше 30 минут; '
-                      'пролистали — открыли меньше чем на 15 секунд.')
+        for slot, kind in (('D02', 'theory'), ('D03', 'ai'), ('K08', 'game')):
+            value = M[f't_{kind}'][0]
+            n = M.get(f't_{kind}_n', 0)
+            self.put(sl, f'{slot}_value', f'{R(value)} мин' if n >= MIN_METRIC_N and value is not None else '—')
+            self.put(sl, f'{slot}_sub', f'база: {n} чел.' if n >= MIN_METRIC_N else 'недостаточно данных')
+        self.foot(sl, f'медиана по {len(tt)} завершившим с валидным временем. '
+                      'Время урока — от открытия до последнего действия, не больше 30 минут.')
 
     def results(self):
+        if self.has_anonymous and not self.named_people:
+            self.drop('results')
+            return
         M = self.M; sl = self.S('results'); N = M['N']
         g_ = M['cert']['gold']
         done_txt = f'все {N} участников' if M['done'] == N else f'{M["done"]} из {N} участников'
         auto = f'Курс завершили {done_txt}' + \
                (', сертификаты получили все завершившие' if M['cert']['retake'] == 0 and M['done'] else '')
         self.put(sl, 'sub', self.t('results', 'sub') or auto)
-        self.paged_table(sl, 'results_table', self.people, 12, self._results_row)
-        self.foot(sl, f'все {N} назначенных участников. Тест — балл, засчитанный платформой; сертификат: золотой — от 80%, '
+        self.paged_table(sl, 'results_table', self.named_people, 12, self._results_row)
+        if self.has_anonymous:
+            self.put(sl, 'title', 'Именные результаты')
+            self.put(sl, 'sub', f'{len(self.named_people)} из {N} участников')
+        scope = f'именные участники — {len(self.named_people)} из {N}' if self.has_anonymous else f'все {N} назначенных участников'
+        self.foot(sl, f'{scope}. Тест — балл, засчитанный платформой; сертификат: золотой — от 80%, '
                       'стандартный — 40–79%, ниже 40% — рекомендована пересдача. Самооценка: зеленый — от 80%, желтый — 65–79%, '
                       'красный — ниже 65%.' + (' NPS показан поименно, потому что в группе меньше 15 человек.' if N < 15 else ''))
         if N >= 15:
@@ -412,7 +455,7 @@ class Report:
 
     def nps(self):
         M = self.M; n = M['nps']
-        if not n:
+        if not n or n['n'] < MIN_METRIC_N:
             self.drop('nps'); return
         sl = self.S('nps')
         sc = ('+' if n['score'] > 0 else '') + str(n['score']).replace('-', '−')
@@ -424,6 +467,18 @@ class Report:
             self.put(sl, f'G03_{k}_pct', f'{n[k]} из {n["n"]}')
             tr = get(sl, f'G03_{k}_track'); b = get(sl, f'G03_{k}_bar')
             b.width = max(int(tr.width * n[k] / n['n']), C(0.2))
+        if n['n'] < MIN_PERCENT_N:
+            self.put(sl, 'title', f'Готовность рекомендовать курс: {n["pro"]} из {n["n"]} ответивших')
+            self.put(sl, 'so_what', f'Промоутеры — {n["pro"]}, нейтралы — {n["pas"]}, критики — {n["det"]}.')
+            for shape in list(sl.shapes):
+                if shape.name.startswith('scale_') or shape.name in {
+                    'static_555', 'static_557', 'static_558', 'static_559', 'static_561',
+                    'static_562', 'static_563', 'static_566', 'static_567', 'static_568',
+                    'static_570', 'static_571', 'static_572',
+                }:
+                    rm(shape)
+            self.foot(sl, 'число ответивших по каждой категории')
+            return
         # строка шкалы с текущим NPS: обводка переносится, отметка ставится в нее
         row = 1 if n['score'] >= 71 else (2 if n['score'] >= 31 else (3 if n['score'] >= 1 else 4))
         cur = [i for i in (1, 2, 3, 4) if get(sl, f'scale_row{i}')._element.spPr.find('a:ln/a:solidFill', NS) is not None]
@@ -447,18 +502,23 @@ class Report:
             sc_note = 'Шкала: все ответившие выбирали из оценок 10, 9, 7 или 6 (вопрос изменили в сентябре, после прохождения курса группой).'
         else:
             sc_note = 'Шкала ответа — от 0 до 10.'
-        set_text(get(sl, 'foot'), sc_note + (' Поименно — на слайде {s:results}.' if M['N'] < 15 else ''))
+        set_text(get(sl, 'foot'), sc_note + (' Поименно — на слайде {s:results}.' if M['N'] < 15 and self.named_people else ''))
 
     def test(self):
         M = self.M
-        if M['test_n'] < 5:
+        if M['test_n'] < MIN_METRIC_N or M['test_avg'] is None:
             for k in ('test', 'test_tools', 'zones', 'hard', 'matrix'):
                 self.drop(k)
             return
+        if M.get('tool_test_n', 0) < MIN_METRIC_N or not M.get('tool_test'):
+            for key in ('test_tools', 'zones', 'hard', 'matrix'):
+                self.drop(key)
         sl = self.S('test'); c = M['cert']; n = M['test_n']
         avg = comma(M['test_avg']) + '%'
-        self.put(sl, 'title', self.t('test', 'title') or
-                 (f'Финальный тест: средний балл {avg}, сертификат у всех' if c['retake'] == 0 else f'Финальный тест: средний балл {avg}'))
+        title = f'Финальный тест: средний балл {avg}'
+        if n == M['done'] and c['gold'] + c['std'] == n:
+            title += ', сертификат у всех'
+        self.put(sl, 'title', self.t('test', 'title') or title)
         self.put(sl, 'base_line', f'по {n} {plural(n, "участнику", "участникам", "участникам")}, выполнившим финальный тест · {M["snap_txt"]}')
         replace_picture(sl, get(sl, 'chart_gauge'), self.chart('chart_gauge.png'))
         self.put(sl, 'gauge_value', avg); run_color(get(sl, 'gauge_value'), COL[lvl(M['test_avg'], 'group')])
@@ -487,7 +547,7 @@ class Report:
         strong = self.t('test_tools', 'strong') or ', '.join(f'{T[i].lower() if k else T[i]} — {R(TT[i])}%' for k, i in enumerate(order[:2]))
         weak = self.t('test_tools', 'weak') or ', '.join(f'{T[i].lower() if k else T[i]} — {R(TT[i])}%' for k, i in enumerate(order[::-1][:3]))
         self.put(sl, 'S04_strong', strong); self.put(sl, 'S04_weak', weak)
-        self.put(sl, 'sub', self.t('test_tools', 'sub')); self.put(sl, 'so_what', self.t('test_tools', 'so_what'))
+        self.put(sl, 'sub', self.t('test_tools', 'sub') or 'Результаты по подтвержденным работам'); self.put(sl, 'so_what', self.t('test_tools', 'so_what'))
         place(get(sl, 'so_what'), h=18.9 - cm(get(sl, 'so_what').top))
         self.foot(sl, f'база — {M["tool_test_n"]} {plural(M["tool_test_n"], "участник", "участника", "участников")}, выполнивших тест. '
                       'Балл по инструменту — доля набранных баллов в 3 кейсах и 1 алгоритме этого инструмента. '
@@ -495,7 +555,10 @@ class Report:
 
     def self_slide(self):
         M = self.M
-        if M['self_n'] < 5:
+        if M['self_n'] < MIN_METRIC_N or not M['tool_self'] or any(
+            sum(bool(p.get('self_t')) and p['self_t'][i] is not None for p in self.people) < MIN_METRIC_N
+            for i in range(len(self.TOOLS))
+        ):
             for k in ('self', 'zones', 'selfq'):
                 self.drop(k)
             return
@@ -512,9 +575,17 @@ class Report:
         M = self.M
         if not self.slides('zones'):
             return
+        paired = [person for person in self.people if person.get('tool_test') and person.get('self_t')]
+        if any(sum(person['self_t'][i] is not None for person in paired) < MIN_METRIC_N
+               for i in range(len(self.TOOLS))):
+            self.drop('zones')
+            return
         sl = self.S('zones'); T = self.TOOLS
-        TT = [R(x) for x in M['tool_test']]; SS = [R(x) for x in M['tool_self']]
-        order = sorted(range(10), key=lambda i: (-M['tool_test'][i], i))
+        bases = [[p for p in paired if p['self_t'][i] is not None] for i in range(len(T))]
+        paired_test = [st.mean(p['tool_test'][i] for p in base) for i, base in enumerate(bases)]
+        paired_self = [st.mean(p['self_t'][i] for p in base) for i, base in enumerate(bases)]
+        TT = [R(x) for x in paired_test]; SS = [R(x) for x in paired_self]
+        order = sorted(range(10), key=lambda i: (-paired_test[i], i))
         strong, mid, weak = order[:5], order[5:7], order[7:]
         tm = [0, 1, 2, 2, 2, 2, 2, 1, 2, 2, 1, 2, 2, 2]
         names = ['Инструмент', 'Устойчивые зоны'] + [T[i] for i in strong] + ['Средний уровень'] + [T[i] for i in mid] + \
@@ -543,9 +614,9 @@ class Report:
                    'визуальное управление', 'итоги']
         fmt = lambda L: ' · '.join(f'{SHORT_T[i]} {signed(SS[i] - TT[i])}' for i in sorted(L, key=lambda i: SS[i] - TT[i])) or 'нет'
         paras = [['Как читать разницу'],
-                 ['Хорошо:', ' от −10 до +10 п. п.'], [fmt(good)], ['Знания подтверждаются применением в работе'],
-                 ['Плохо:', ' ниже −10 п. п.'], [fmt(bad)], ['Знают, но не применяют: нужна поддержка внедрения'],
-                 ['выше +10 п. п.'], [fmt(over)], ['Переоценивают изменения в применении инструментов']]
+                 ['Близкие значения:', ' от −10 до +10 п. п.'], [fmt(good)], ['Разница между шкалами невелика'],
+                 ['Самооценка ниже:', ' более чем на 10 п. п.'], [fmt(bad)], ['Стоит уточнить, что мешает применять инструмент'],
+                 ['Самооценка выше более чем на 10 п. п.'], [fmt(over)], ['Стоит разобрать ошибки в заданиях теста']]
         lg = get(sl, 'legend')
         tmpl_runs = lg.text_frame._txBody.findall('a:p', NS)
         # абзацы-образцы: 0 заголовок, 1 «Хорошо», 2 серый список, 3 текст, 4 «Плохо», 7 «выше»
@@ -566,40 +637,51 @@ class Report:
             if cm(lg.top) + hl + 0.5 + hw > 19.0:
                 WARN.append('Сопоставление: блок «Как читать разницу» не помещается вместе с тройкой слабейших')
         self.put(sl, 'sub', self.t('zones', 'sub'))
-        self.foot(sl, f'тест — по {M["tool_test_n"]} {plural(M["tool_test_n"], "участнику", "участникам", "участникам")}, самооценка — по '
-                      f'{M["self_n"]}. Устойчивые зоны — пять инструментов с наибольшим баллом теста, приоритеты — три с наименьшим. '
-                      'Разница — самооценка минус тест, п. п.')
+        self.foot(sl, f'По каждому инструменту сопоставлены результаты одних и тех же участников. База: '
+                      f'{min(map(len, bases))}–{max(map(len, bases))} чел.  Устойчивые зоны — пять инструментов с наибольшим баллом теста, приоритеты — три с наименьшим. '
+                      'Разница — самооценка минус тест, п. п. Тест измеряет ответы на задания, самооценка — сообщенные изменения в работе.')
 
     def practice(self):
         M = self.M; sl = self.S('practice')
-        self.put(sl, 'sub', self.t('practice', 'sub'))
+        self.put(sl, 'sub', self.t('practice', 'sub') or 'Открытия упражнений и начало диалогов')
         for t, x in enumerate(M['prac'], 1):
             b = x['base']
             self.put(sl, f'row{t:02d}_name', self.TOOLS[t - 1])
             self.put(sl, f'row{t:02d}_ai_open', f'{x["ai_open"]} из {b}')
             self.put(sl, f'row{t:02d}_ai_started', f'{x["ai_started"]} из {b}')
             self.put(sl, f'row{t:02d}_game', f'{x["game"]} из {b}')
-            g_ = x['gtime']
+            g_ = x['gtime'] if x.get('gtime_n', 0) >= MIN_METRIC_N else None
             self.put(sl, f'row{t:02d}_gtime', '—' if g_ is None else ('30+ мин' if g_ >= 29.99 else f'{R(g_)} мин'))
         self.put(sl, 'K06_note', self.t('practice', 'K06_note') or
-                 f'Участники дали ответы в {M["ai_answered"]} из {M["ai_opens"]} открытий ИИ-упражнений; в остальных случаях '
-                 'открыли и пролистали без ответа')
+                 f'Ответы участников есть в {M["ai_answered"]} из {M["ai_opens"]} открытий ИИ-упражнений')
         self.foot(sl, 'открыли — открыт хотя бы один урок этого типа в модуле, база — дошедшие до модуля; начали диалог — есть '
                       'реплика участника. Тренажеры: открытие и время (медиана; 30+ — 30 мин и дольше).')
 
     def ai(self):
-        tpl = self.S('ai_ex'); exs = self.T.get('ai_exercises', [])
+        tpl = self.S('ai_ex')
+        bases = {(row['lesson'], row['block']): row['n'] for row in self.M.get('ai_exercise_bases', [])}
+        exs = [ex for ex in self.T.get('ai_exercises', [])
+               if bases.get((ex.get('lesson'), ex.get('block')), 0) >= MIN_METRIC_N
+               and ex.get('coding_complete') is True
+               and ex.get('rows')
+               and all(row.get('respondent_n', 0) >= MIN_METRIC_N for row in ex['rows'])]
         if not exs:
             self.drop('ai_ex'); return
         slides_ = [tpl]
         for _ in exs[1:]:
             slides_.append(dup_slide(self.prs, tpl, after=slides_[-1]))
         for s_, ex in zip(slides_, exs):
+            if self.has_anonymous:
+                ex = copy.deepcopy(ex)
+                for question in ex.get('rows', []):
+                    for item in question.get('a', []):
+                        if isinstance(item, dict):
+                            item.pop('who', None)
             WARN.extend(AI.build(s_, ex, f'{self.DATA} · {ex.get("foot", "один диалог на участника; учитываем только слова участника, цитаты дословные, исправлены явные опечатки.")}'))
 
     def barriers(self):
         B = self.T.get('slides', {}).get('barriers')
-        if not B or not B.get('rows'):
+        if not B or not B.get('rows') or B.get('respondent_n', 0) < MIN_METRIC_N:
             self.drop('barriers'); return
         sl = self.S('barriers')
         self.put(sl, 'sub', B.get('sub'))
@@ -614,7 +696,7 @@ class Report:
             for k in ('q24', 'ai', 'total'):
                 v = r.get(k)
                 self.put(sl, f'row{i}_{k}', '—' if v in (None, 0, '') else str(v))
-            self.put(sl, f'row{i}_quote', [f'«{r["quote"].strip("«»")}»', r.get('who', '')])
+            self.put(sl, f'row{i}_quote', [f'«{r["quote"].strip("«»")}»', '' if self.has_anonymous else r.get('who', '')])
         self.put(sl, 'recs_text', B.get('recs'))
         self.put(sl, 'note', B.get('note'))
         # высоты строк по тексту: трудность с пояснением и цитата
@@ -639,7 +721,10 @@ class Report:
 
     def voices(self):
         V = self.T.get('slides', {}).get('voices')
-        if not V or not V.get('cards'):
+        authors = sum(bool(p.get('open', {}).get('22') or p.get('open', {}).get(22)
+                           or p.get('open', {}).get('23') or p.get('open', {}).get(23))
+                      for p in self.people)
+        if authors < MIN_METRIC_N or not V or not V.get('cards'):
             self.drop('voices'); return
         sl = self.S('voices')
         self.put(sl, 'sub', V.get('sub'))
@@ -651,14 +736,14 @@ class Report:
                 continue
             c = cards[i - 1]
             self.put(sl, f'voice{i}_label', c['label']); self.put(sl, f'voice{i}_count', c['count'])
-            self.put(sl, f'voice{i}_quote', f'«{c["quote"].strip("«»")}»'); self.put(sl, f'voice{i}_sub', c['who'])
+            self.put(sl, f'voice{i}_quote', f'«{c["quote"].strip("«»")}»'); self.put(sl, f'voice{i}_sub', '' if self.has_anonymous else c['who'])
         self.put(sl, 'so_what', V.get('so_what'))
         self.foot(sl, V.get('foot', ''))
 
     def recs(self):
         Rr = self.T.get('slides', {}).get('recs', {})
         sl = self.S('recs')
-        self.put(sl, 'sub', Rr.get('sub'))
+        self.put(sl, 'sub', Rr.get('sub') or '')
         rows = Rr.get('rows', [])
         # высоты строк — по объему текста решения (12 pt), общая высота 4,5–19,4 см
         y0, y1, gap = 4.5, 19.35, 0.4
@@ -699,6 +784,9 @@ class Report:
         M = self.M
         if not self.slides('matrix'):
             return
+        if self.has_anonymous and not self.named_people:
+            self.drop('matrix')
+            return
         sl = self.S('matrix')
         self.put(sl, 'sub', self.t('matrix', 'sub'))
 
@@ -721,8 +809,10 @@ class Report:
                 mcell(c[2 + 2 * t], M['tool_test'][t], True)
                 mcell(c[3 + 2 * t], M['tool_self'][t] if M['tool_self'] else None, True)
             mcell(c[22], M['test_avg'], True); mcell(c[23], M['self_avg'], True)
-        self.paged_table(sl, 'matrix_table', self.people, 12, row, header_rows=2, extra_rows=[group])
+        self.paged_table(sl, 'matrix_table', self.named_people, 12, row, header_rows=2, extra_rows=[group])
         for s_ in self.slides('matrix'):
+            if self.has_anonymous:
+                self.put(s_, 'sub', f'Именные участники — {len(self.named_people)} из {M["N"]}')
             self.foot_set(s_, f'тест — {M["tool_test_n"]} {plural(M["tool_test_n"], "участник", "участника", "участников")}, '
                               f'самооценка — {M["self_n"]}. Тест — доля набранных баллов в 3 кейсах и 1 алгоритме инструмента; '
                               'сам. — индекс самооценки по 2 вопросам инструмента (слайды {r:selfq}). Итог: тест — балл, засчитанный '
@@ -749,7 +839,7 @@ class Report:
             self.put(sl, f'easy{i}_topic', f'{c["tool"]} · кейс {c["case"]}')
             self.put(sl, f'easy{i}_value', f'{comma(c["avg"])} из 6 в среднем · полный балл у {c["full"]} из {n}')
         rest = [c for c in easy_all if c['full'] == n and c not in easy]
-        self.put(sl, 'sub', self.t('hard', 'sub')); self.put(sl, 'so_what', self.t('hard', 'so_what'))
+        self.put(sl, 'sub', self.t('hard', 'sub') or ''); self.put(sl, 'so_what', self.t('hard', 'so_what'))
         self.foot(sl, f'база — {n} {plural(n, "участник", "участника", "участников")}, выполнивших тест. Кейс — до 6 баллов: по 3 за верно '
                       'выбранное лучшее и худшее решение.' +
                       (' Полный балл у всех также: ' + ', '.join(f'{c["tool"].lower()} · кейс {c["case"]}' for c in rest) + '.' if rest else ''))
@@ -759,7 +849,7 @@ class Report:
         sls = self.slides('selfq')
         if not sls:
             return
-        sq = [100 * a / b if b else None for a, b in M['self_q']]
+        sq = [100 * a / b if b >= 3 * MIN_METRIC_N else None for a, b in M['self_q']]
         ns = M['self_n']
         subs = [self.t('selfq', 'sub1'), self.t('selfq', 'sub2')]
         for s_, tools, sub in zip(sls, (range(0, 5), range(5, 10)), subs):
@@ -775,7 +865,9 @@ class Report:
             got = M['self_q'][2][0] + M['self_q'][3][0]; mx = M['self_q'][2][1] + M['self_q'][3][1]
             self.foot(s_, f'база — {ns} {plural(ns, "участник", "участника", "участников")}, прошедших опрос. Каждый ответ дает 0–3 балла '
                           '(3 — «значительно», 2 — «стало лучше», 1 — «скорее да», 0 — «без изменений»). Индекс = набранные баллы / максимум: '
-                          f'по вопросу — {3 * ns} ({ns} × 3), по инструменту — {6 * ns}. Пример: {got} из {mx} = {pct(100 * got / mx)}.')
+                          'по вопросу — 3 за каждый ответ, по инструменту — сумма максимумов по двум вопросам. '
+                          'Вопросы с базой менее 5 ответов не показаны.'
+                          + (f' Пример: {got} из {mx} = {pct(100 * got / mx)}.' if mx else ''))
 
     # ---------------------------------------------------------- номера слайдов в текстах
     def resolve_refs(self):
@@ -783,26 +875,59 @@ class Report:
         for i, s in enumerate(self.prs.slides, 1):
             nums.setdefault(slide_key(s), []).append(i)
 
-        def rep(m):
-            kind, key = m.group(1), m.group(2)
-            v = nums.get(key)
-            if not v:
-                WARN.append(f'Ссылка на отсутствующий слайд {key}')
-                return '—'
+        token = r'\{([ser]):([a-z_0-9]+)\}'
+        refs = re.compile(token)
+        reference = r'\{[ser]:[a-z_0-9]+\}'
+        sequence = rf'{reference}(?:[\s,–—-]+{reference})*'
+        labeled = re.compile(
+            rf'(?P<separator>\s*·\s*)?(?P<label>(?:см\.\s*)?(?:на\s+)?'
+            rf'слайд(?:ы|ах|е)?\s+)(?P<sequence>{sequence})',
+            re.IGNORECASE,
+        )
+
+        def number(match):
+            kind, key = match.groups()
+            values = nums.get(key)
+            if not values:
+                if key not in self.template_slide_keys:
+                    WARN.append(f'Ссылка на неизвестный слайд {key}')
+                return ''
             if kind == 's':
-                return str(v[0])
+                return str(values[0])
             if kind == 'e':
-                return str(v[-1])
-            return str(v[0]) if len(v) == 1 else f'{v[0]}–{v[-1]}'
-        for s in self.prs.slides:
-            for t in s._element.iter(f'{{{A}}}t'):
-                if t.text and '{' in t.text:
-                    t.text = re.sub(r'\{([ser]):([a-z_0-9]+)\}', rep, t.text)
-            # «Слайды 21–21» → «Слайд 21»
-            for t in s._element.iter(f'{{{A}}}t'):
-                if t.text:
-                    t.text = re.sub(r'[Сс]лайды(\s| )(\d+)–(\2)\b', lambda m: 'Слайд' + m.group(1) + m.group(2), t.text)
-                    t.text = re.sub(r'слайды(\s| )(\d+)–(\2)\b', lambda m: 'слайд' + m.group(1) + m.group(2), t.text)
+                return str(values[-1])
+            return str(values[0]) if len(values) == 1 else f'{values[0]}–{values[-1]}'
+
+        def resolve_label(match):
+            original = match['sequence']
+            fragments = []
+            for group in re.split(r'\s*,\s*', original):
+                values = list(dict.fromkeys(filter(None, map(number, refs.finditer(group)))))
+                if values:
+                    fragments.append('–'.join(values))
+            if not fragments:
+                return ''
+            label = match['label']
+            if len(fragments) == 1 and fragments[0].isdigit():
+                label = re.sub(r'слайды', lambda m: m[0][:-1], label, flags=re.IGNORECASE)
+                label = re.sub(r'слайдах', lambda m: m[0][:-2] + 'е', label, flags=re.IGNORECASE)
+            return (match['separator'] or '') + label + ', '.join(fragments)
+
+        visible_parts = {slide.part for slide in self.prs.slides}
+        for slide in self.prs.slides:
+            for node in slide._element.iter(f'{{{A}}}t'):
+                if node.text and '{' in node.text:
+                    node.text = refs.sub(number, labeled.sub(resolve_label, node.text))
+            # Remove click targets to slides deleted by the report's eligibility rules.
+            removed = set()
+            for link in list(slide._element.iter(f'{{{A}}}hlinkClick', f'{{{A}}}hlinkMouseOver')):
+                rel_id = link.get(f'{{{R_NS}}}id')
+                rel = slide.part.rels.get(rel_id) if rel_id else None
+                if rel and not rel.is_external and rel.reltype.endswith('/slide') and rel.target_part not in visible_parts:
+                    link.getparent().remove(link)
+                    removed.add(rel_id)
+            for rel_id in removed:
+                slide.part.drop_rel(rel_id)
 
     # ---------------------------------------------------------- проверки
     def qc(self):
