@@ -30,8 +30,8 @@ plt.rcParams.update({'font.family': 'Commissioner', 'font.size': 12, 'axes.edgec
                      'xtick.color': INK2, 'ytick.color': INK2})
 
 
-def _save(fig, path, **kw):
-    fig.savefig(path, transparent=True, **kw)
+def _save(fig, path, *, transparent=True, **kw):
+    fig.savefig(path, transparent=transparent, **kw)
     plt.close(fig)
 
 
@@ -142,7 +142,7 @@ def gauge(v, path, size=(7.4, 4.4)):
     ax.add_patch(Wedge((0, 0), 1.1, 180 - 180 * v / 100, 180, width=0.2, color=col, lw=0))
     ax.set_xlim(-1.18, 1.18); ax.set_ylim(-0.15, 1.18); ax.set_aspect('equal'); ax.axis('off')
     fig.subplots_adjust(0, 0, 1, 1)
-    _save(fig, path)
+    _save(fig, path, transparent=False, facecolor="white")
 
 
 def nps_ring(pro, pas, det, path, size=(5.8, 5.8)):
@@ -192,6 +192,7 @@ def build_all(M, outdir):
     labels, series, unit, periods = pace_series(M)
     info['pace_series'] = series
     info['pace_unit'] = unit
+    info['pace_labels'] = labels
     if len(periods) > 1:
         plot_pace(labels, series, os.path.join(outdir, 'chart_pace.png'))
         info['pace_months'] = months_span(periods)
