@@ -78,7 +78,7 @@ class HistoricalReportTest(unittest.TestCase):
         self.assertEqual(self.metrics["funnel"][0], 0)
         self.assertEqual(self.metrics["ai_opens"], 1)
         self.assertEqual(self.metrics["ai_answered"], 0)
-        self.assertEqual(self.metrics["time_total"], [0.0])
+        self.assertEqual(self.metrics["time_total"], [])
         self.assertEqual(self.metrics["qa"]["lessons_updated_after_cutoff"], 2)
         self.assertEqual([dialog["msgs"] for dialog in self.dialogs],
                          [[["assistant", "Вопрос"]]])
