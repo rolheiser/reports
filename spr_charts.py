@@ -90,12 +90,12 @@ def pace_series(metrics):
 def plot_pace(labels, series, path):
     if len(series) == 1:
         name, values = next(iter(series.items()))
-        bars(labels, values, path, colors=[BLUE if name == 'starts' else ORANGE] * len(labels))
+        bars(labels, values, path, colors=[BLUE if name == 'starts' else GREEN] * len(labels))
         return
     fig, ax = plt.subplots(figsize=(16.4 * CM, 12.9 * CM), dpi=DPI)
     for offset, (name, values) in zip((-0.19, 0.19), series.items()):
         group = ax.bar([i + offset for i in range(len(labels))], values, width=0.36,
-                       color=BLUE if name == 'starts' else ORANGE,
+                       color=BLUE if name == 'starts' else GREEN,
                        label='Старты' if name == 'starts' else 'Завершения')
         ax.bar_label(group, labels=[str(n) if n else '' for n in values], padding=3, fontsize=9)
     ax.set_xticks(range(len(labels)), labels, rotation=45 if len(labels) > 10 else 0)

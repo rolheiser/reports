@@ -52,13 +52,22 @@ class SummarySlideTest(unittest.TestCase):
         self.assertEqual(rendered["action1"], "Напомнить о сроке см. слайд 4")
         self.assertEqual(rendered["action2"], "")
         self.assertEqual(rendered["action3"], "")
-        metrics.update(N=3, started=3, done=1, test_avg=80, test_n=1)
+        metrics.update(N=3, started=3, done=1, test_avg=80, test_n=1, funnel=[2])
         Report(deck, metrics, {}, {}).main()
         current = {shape.name: " ".join(shape.text.split()) for shape in slide.shapes}
         self.assertEqual(current["F03_value"], "3 из 3")
         self.assertEqual(current["F03_label"], "приступили к курсу")
         self.assertEqual(current["I02_value"], "2 из 3")
         self.assertEqual(current["G02_value"], "0 из 3")
+
+        recs = deck.slides.add_slide(deck.slide_layouts[6])
+        recs._element.cSld.set("name", "recs")
+        report = Report(deck, metrics, {"report_kind": "interim"}, {})
+        report.main()
+        report.recs()
+        self.assertFalse(report.slides("recs"))
+        by_name = {shape.name: shape.text for shape in slide.shapes}
+        self.assertTrue(all(by_name[f"finding{i}_text"].strip() for i in range(1, 4)))
 
     def test_anonymous_reports_drop_all_participant_lists(self):
         deck = Presentation()
