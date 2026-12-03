@@ -20,6 +20,7 @@ import sys
 import datetime as dt
 
 from pptx import Presentation
+from pptx.opc.package import XmlPart
 
 sys.path.insert(0, os.path.dirname(__file__))
 from spr_common import *  # noqa
@@ -81,7 +82,9 @@ class Report:
 
     def main(self):
         sl = self.S('main'); M = self.M; N = M['N']
-        self.put(sl, 'sub', self.t('main', 'sub'))
+        summary = self.t('main', 'sub') or f'Курс завершили {M["done"]} из {N} участников'
+        self.put(sl, 'title', 'Итоги обучения')
+        self.put(sl, 'sub', summary)
         self.put(sl, 'A04_value', f'{M["done"]} из {N}')
         base = f'от назначенных; приступили {M["started"]} из {N}'
         if self.t('main', 'A04_base'):
@@ -90,22 +93,40 @@ class Report:
         if M['test_avg'] is not None:
             self.put(sl, 'F03_value', comma(M['test_avg']) + '%'); run_color(get(sl, 'F03_value'), COL[lvl(M['test_avg'], 'group')])
             self.put(sl, 'F03_base', f'у {M["test_n"]} {plural(M["test_n"], "участника", "участников", "участников")}, выполнивших тест')
-        elif M.get('test_completed_n', 0) is None:
+        else:
             self.put(sl, 'F03_value', 'Нет данных')
             self.put(sl, 'F03_base', 'итоговый балл на дату среза недоступен')
         if M['self_avg'] is not None:
             self.put(sl, 'I02_value', pct(M['self_avg'])); run_color(get(sl, 'I02_value'), COL[lvl(M['self_avg'], 'group')])
             self.put(sl, 'I02_base', f'индекс изменений в работе, {M["self_n"]} {plural(M["self_n"], "ответ", "ответа", "ответов")}')
+        else:
+            self.put(sl, 'I02_value', 'Нет данных')
+            self.put(sl, 'I02_base', 'ответы на опрос недоступны')
         if M['nps']:
             n = M['nps']
             self.put(sl, 'G02_value', ('+' if n['score'] > 0 else '') + str(n['score']).replace('-', '−'))
             self.put(sl, 'G02_base', f'готовность рекомендовать курс, {n["n"]} {plural(n["n"], "ответ", "ответа", "ответов")}')
-        sec = [f'Прохождение · слайд {{s:status}}', 'Результаты · слайды {s:test}–{s:test_tools}', 'Самооценка и практика · слайд {s:zones}']
-        for i, f in enumerate(self.t('main', 'findings', []), 1):
-            self.put(sl, f'finding{i}_section', f.get('section', sec[i - 1]))
-            self.put(sl, f'finding{i}_text', [f['head'], f['text']])
-        for i, a in enumerate(self.t('main', 'actions', []), 1):
-            self.put(sl, f'action{i}', [a['text'], a['ref']])
+        else:
+            self.put(sl, 'G02_value', 'Нет данных')
+            self.put(sl, 'G02_base', 'ответы на вопрос NPS недоступны')
+
+        sections = ('Прохождение · слайд {s:status}', 'Результаты',
+                    'Самооценка и практика')
+        if M['test_n'] >= 5:
+            sections = (sections[0], 'Результаты · слайды {s:test}–{s:test_tools}', sections[2])
+            if M['self_n'] >= 5 and M.get('tool_test') and M.get('tool_self'):
+                sections = (sections[0], sections[1], 'Самооценка и практика · слайд {s:zones}')
+        findings = self.t('main', 'findings', []) or [
+            {'head': f'Курс завершили {M["done"]} из {N}',
+             'text': f'К обучению приступили {M["started"]} участников'},
+        ]
+        actions = self.t('main', 'actions', [])
+        for i, section in enumerate(sections, 1):
+            finding = findings[i - 1] if i <= len(findings) else None
+            self.put(sl, f'finding{i}_section', finding.get('section', section) if finding else '')
+            self.put(sl, f'finding{i}_text', [finding['head'], finding['text']] if finding else '')
+            action = actions[i - 1] if i <= len(actions) else None
+            self.put(sl, f'action{i}', [action['text'], action.get('ref', '')] if action else '')
         self.foot(sl, '')
 
     def passport(self):
@@ -820,7 +841,20 @@ class Report:
                   self.ai, self.barriers, self.voices, self.recs, self.matrix, self.hard, self.selfq):
             f()
         self.resolve_refs()
+        normalize_presentation_text(self.prs)
         self.qc()
+
+
+def normalize_presentation_text(prs):
+    # Text runs also live in tables, groups, layouts, masters and notes.
+    for part in prs.part.package.iter_parts():
+        if isinstance(part, XmlPart):
+            for node in part._element.iter(f'{{{A}}}t'):
+                if node.text:
+                    node.text = normalize_yo(node.text)
+    properties = prs.core_properties
+    for name in ('title', 'subject', 'keywords', 'comments', 'category'):
+        setattr(properties, name, normalize_yo(getattr(properties, name)))
 
 
 def main():
@@ -833,8 +867,8 @@ def main():
     info = CH.build_all(M, charts)
     prs = Presentation(a.template)
     rep = Report(prs, M, T, info)
-    rep.run(charts)
     prs.core_properties.title = f'Отчет СПР для {T["client"]}'
+    rep.run(charts)
     renumber_parts(prs)
     prs.save(a.out)
     print('saved', a.out, len(prs.slides), 'слайдов')

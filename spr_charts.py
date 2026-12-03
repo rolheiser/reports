@@ -17,7 +17,7 @@ from spr_metrics import MSK, P
 CM = 1 / 2.54
 DPI = 300
 ORANGE, BLUE, INK, INK2, GRID = '#FE9204', '#1A659E', '#121212', '#555555', '#D6DDE6'
-GREEN, MID, LO, NEUTRAL, TRACK = '#67AD41', '#F3BF20', '#E05D4F', '#D5D9DF', '#EDEFF2'
+GREEN, MID, LO, NEUTRAL, GAUGE_TRACK = '#67AD41', '#F3BF20', '#E05D4F', '#D5D9DF', '#FFFFFF'
 MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
 
 for d in (os.path.expanduser('~/.fonts'), '/root/.fonts'):
@@ -84,7 +84,7 @@ def gauge(v, path, size=(7.4, 4.4)):
     col = GREEN if v > 60 else (MID if v >= 40 else LO)
     w, h = size
     fig, ax = plt.subplots(figsize=(w * CM, h * CM), dpi=DPI)
-    ax.add_patch(Wedge((0, 0), 1.1, 0, 180, width=0.2, color=TRACK, lw=0))
+    ax.add_patch(Wedge((0, 0), 1.1, 0, 180, width=0.2, color=GAUGE_TRACK, lw=0))
     ax.add_patch(Wedge((0, 0), 1.1, 180 - 180 * v / 100, 180, width=0.2, color=col, lw=0))
     ax.set_xlim(-1.18, 1.18); ax.set_ylim(-0.15, 1.18); ax.set_aspect('equal'); ax.axis('off')
     fig.subplots_adjust(0, 0, 1, 1)

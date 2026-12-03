@@ -72,10 +72,14 @@ SHORT = ('в во и а но на не ни с со к ко о об обо от 
 _rx = re.compile(r'(?<![\w-])(' + '|'.join(sorted(map(re.escape, SHORT), key=len, reverse=True)) + r') ', re.I)
 
 
+def normalize_yo(text):
+    return text.replace('ё', 'е').replace('Ё', 'Е')
+
+
 def typo(s):
     if s is None:
         return s
-    s = s.replace('ё', 'е').replace('Ё', 'Е')
+    s = normalize_yo(s)
     for _ in range(2):
         s = _rx.sub(lambda m: m.group(1) + NB, s)
     s = re.sub(r' (—|–|−)(?= )', NB + r'\1', s)
