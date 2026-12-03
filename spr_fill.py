@@ -50,6 +50,7 @@ class Report:
         self.DATA = f'Данные на {M["snap_txt"]}'
         self.people = M['people']
         self.TOOLS = M['tools']
+        self.template_slide_keys = {slide_key(slide) for slide in prs.slides}
 
     # ---------------------------------------------------------- доступ
     def slides(self, key):
@@ -304,6 +305,13 @@ class Report:
             auto = 'По отдельным шагам подтвержден только минимум'
         self.put(sl, 'sub', self.t('funnel', 'sub') or auto)
         self.put(sl, 'so_what', self.t('funnel', 'so_what'))
+        explanation = get(sl, 'so_what')
+        if shape_text_height(explanation) > cm(explanation.height):
+            for paragraph in explanation.text_frame.paragraphs:
+                for run in paragraph.runs:
+                    size = run.font.size.pt if run.font.size else 14
+                    if size > 12:
+                        run.font.size = Pt(12)
         self.foot(sl, f'база — {base} {plural(base, "приступивший", "приступивших", "приступивших")}. Шаг пройден, если завершены все '
                       'уроки модуля; оранжевым — подтвержденное снижение.'
                       + (' ≥ — подтвержденный минимум из-за обновлений после среза.' if any(minimum_steps) else ''))
@@ -783,26 +791,59 @@ class Report:
         for i, s in enumerate(self.prs.slides, 1):
             nums.setdefault(slide_key(s), []).append(i)
 
-        def rep(m):
-            kind, key = m.group(1), m.group(2)
-            v = nums.get(key)
-            if not v:
-                WARN.append(f'Ссылка на отсутствующий слайд {key}')
-                return '—'
+        token = r'\{([ser]):([a-z_0-9]+)\}'
+        refs = re.compile(token)
+        reference = r'\{[ser]:[a-z_0-9]+\}'
+        sequence = rf'{reference}(?:[\s,–—-]+{reference})*'
+        labeled = re.compile(
+            rf'(?P<separator>\s*·\s*)?(?P<label>(?:см\.\s*)?(?:на\s+)?'
+            rf'слайд(?:ы|ах|е)?\s+)(?P<sequence>{sequence})',
+            re.IGNORECASE,
+        )
+
+        def number(match):
+            kind, key = match.groups()
+            values = nums.get(key)
+            if not values:
+                if key not in self.template_slide_keys:
+                    WARN.append(f'Ссылка на неизвестный слайд {key}')
+                return ''
             if kind == 's':
-                return str(v[0])
+                return str(values[0])
             if kind == 'e':
-                return str(v[-1])
-            return str(v[0]) if len(v) == 1 else f'{v[0]}–{v[-1]}'
-        for s in self.prs.slides:
-            for t in s._element.iter(f'{{{A}}}t'):
-                if t.text and '{' in t.text:
-                    t.text = re.sub(r'\{([ser]):([a-z_0-9]+)\}', rep, t.text)
-            # «Слайды 21–21» → «Слайд 21»
-            for t in s._element.iter(f'{{{A}}}t'):
-                if t.text:
-                    t.text = re.sub(r'[Сс]лайды(\s| )(\d+)–(\2)\b', lambda m: 'Слайд' + m.group(1) + m.group(2), t.text)
-                    t.text = re.sub(r'слайды(\s| )(\d+)–(\2)\b', lambda m: 'слайд' + m.group(1) + m.group(2), t.text)
+                return str(values[-1])
+            return str(values[0]) if len(values) == 1 else f'{values[0]}–{values[-1]}'
+
+        def resolve_label(match):
+            original = match['sequence']
+            fragments = []
+            for group in re.split(r'\s*,\s*', original):
+                values = list(dict.fromkeys(filter(None, map(number, refs.finditer(group)))))
+                if values:
+                    fragments.append('–'.join(values))
+            if not fragments:
+                return ''
+            label = match['label']
+            if len(fragments) == 1 and fragments[0].isdigit():
+                label = re.sub(r'слайды', lambda m: m[0][:-1], label, flags=re.IGNORECASE)
+                label = re.sub(r'слайдах', lambda m: m[0][:-2] + 'е', label, flags=re.IGNORECASE)
+            return (match['separator'] or '') + label + ', '.join(fragments)
+
+        visible_parts = {slide.part for slide in self.prs.slides}
+        for slide in self.prs.slides:
+            for node in slide._element.iter(f'{{{A}}}t'):
+                if node.text and '{' in node.text:
+                    node.text = refs.sub(number, labeled.sub(resolve_label, node.text))
+            # Remove click targets to slides deleted by the report's eligibility rules.
+            removed = set()
+            for link in list(slide._element.iter(f'{{{A}}}hlinkClick', f'{{{A}}}hlinkMouseOver')):
+                rel_id = link.get(f'{{{R_NS}}}id')
+                rel = slide.part.rels.get(rel_id) if rel_id else None
+                if rel and not rel.is_external and rel.reltype.endswith('/slide') and rel.target_part not in visible_parts:
+                    link.getparent().remove(link)
+                    removed.add(rel_id)
+            for rel_id in removed:
+                slide.part.drop_rel(rel_id)
 
     # ---------------------------------------------------------- проверки
     def qc(self):

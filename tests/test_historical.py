@@ -99,7 +99,8 @@ class HistoricalReportTest(unittest.TestCase):
             shape = slide.shapes.add_textbox(Cm(1), Cm(2), Cm(8), Cm(1))
             shape.name = name
             shape.text = "Текст шаблона"
-        Report(deck, self.metrics, {}, {}).funnel()
+        with patch("spr_fill.shape_text_height", return_value=0.5):
+            Report(deck, self.metrics, {}, {}).funnel()
         output = BytesIO()
         deck.save(output)
         output.seek(0)
