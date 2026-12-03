@@ -22,6 +22,7 @@ import datetime as dt
 from pptx import Presentation
 from pptx.opc.package import XmlPart
 from pptx.enum.text import PP_ALIGN
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 
 sys.path.insert(0, os.path.dirname(__file__))
 from spr_common import *  # noqa
@@ -115,7 +116,7 @@ class Report:
         sections = ('Прохождение · слайд {s:status}', 'Результаты',
                     'Самооценка и практика')
         if M['test_n'] >= 5:
-            sections = (sections[0], 'Результаты · слайды {s:test}–{s:test_tools}', sections[2])
+            sections = (sections[0], 'Результаты · слайд {s:test}', sections[2])
             if M['self_n'] >= 5 and M.get('tool_test') and M.get('tool_self'):
                 sections = (sections[0], sections[1], 'Самооценка и практика · слайд {s:zones}')
         progress = M['started'] - M['done']
@@ -139,17 +140,25 @@ class Report:
         if self.T.get('report_kind') == 'interim':
             if has(sl, 'static_187'):
                 self.put(sl, 'static_187', 'На что обратить внимание')
+            starts, finishes = self.recent_activity()
             actions = [
-                {'text': f'Еще не начали: {pending} из {N}', 'ref': 'см. слайд {s:status}'},
-                {'text': f'Еще проходят курс: {progress}', 'ref': 'см. слайд {s:funnel}'},
-                {'text': 'Динамика стартов и завершений', 'ref': 'см. слайд {s:pace}'},
+                {'text': (f'Еще не открыли курс: {pending} из {N} участников. Это резерв новых стартов.'
+                          if pending else 'Все назначенные участники уже открыли курс.'),
+                 'ref': 'см. слайд {s:status}'},
+                {'text': (f'Первый модуль завершили {M["funnel"][0]} из {M["started"]} начавших. '
+                          'Сравните прохождение следующих модулей.' if M.get('funnel') and M['started']
+                          else 'Динамика по модулям появится после начала обучения.'),
+                 'ref': 'см. слайд {s:funnel}'},
+                {'text': f'За последние 7 дней: стартов — {starts}, завершений — {finishes}. '
+                         'На графике видна динамика по периодам.',
+                 'ref': 'см. слайд {s:pace}'},
             ]
         for i, section in enumerate(sections, 1):
             finding = findings[i - 1] if i <= len(findings) else None
             self.put(sl, f'finding{i}_section', finding.get('section', section) if finding else '')
             self.put(sl, f'finding{i}_text', [finding['head'], finding['text']] if finding else '')
             action = actions[i - 1] if i <= len(actions) else None
-            self.put(sl, f'action{i}', [action['text'], action.get('ref', '')] if action else '')
+            self.put(sl, f'action{i}', ' '.join(filter(None, (action['text'], action.get('ref')))) if action else '')
         self.foot(sl, '')
 
     def status_card(self, slide, slot, count, total, label, base):
@@ -259,6 +268,9 @@ class Report:
                                              else f'Курс завершили {M["done"]} из {N} назначенных участников')
         self.put(sl, 'title', title)
         self.put(sl, 'base_line', f'из {N} назначенных · {M["snap_txt"]}')
+        heading = get(sl, 'title')
+        baseline = get(sl, 'base_line')
+        baseline.top = heading.top + C(shape_text_height(heading) + 0.25)
         test_completed = M.get('test_completed_n', M['test_n'])
         test_status = ('Нет данных', 'о выполнении финального теста на дату среза')
         if test_completed is not None:
@@ -294,7 +306,7 @@ class Report:
                 self.put(sl, f'item{i}_value', it[0]); self.put(sl, f'item{i}_label', it[1])
         self.put(sl, 'so_what', self.t('status', 'so_what') or
                  f'Курс завершили {M["done"]}. Продолжают {len(inproc)}, еще не начали {len(nost)}.')
-        y = cm(get(sl, 'item1_dot').top)
+        y = max(cm(get(sl, 'item1_dot').top), cm(baseline.top + baseline.height) + 0.25)
         gap = 0.55 if len(shown) <= 3 else 0.4
         for i in shown:
             d_, v_, l_ = (get(sl, f'item{i}_{x}') for x in ('dot', 'value', 'label'))
@@ -314,12 +326,25 @@ class Report:
         last = get(sl, f'item{shown[-1]}_dot')
         get(sl, 'item_line').height = last.top + last.height // 2 - get(sl, 'item_line').top
         self.put(sl, 'block_A01_value', str(N))
+        if has(sl, 'block_A01_label'):
+            self.put(sl, 'block_A01_label', plural(N, 'участник', 'участника', 'участников'))
         from build_template_v5 import layout_status_blocks
         for k, v in (('done', M['done']), ('proc', len(inproc)), ('none', len(nost))):
             if v:
                 self.put(sl, f'block_{k}_value', str(v))
         self.put(sl, 'block_none_label', 'не приступили' if len(nost) != 1 else ('не приступила' if is_fem(nost[0]['name']) else 'не приступил'))
         layout_status_blocks(sl, {'done': M['done'], 'proc': len(inproc), 'none': len(nost)})
+        if self.T.get('report_kind') != 'interim' and N and M['done'] == N and has(sl, 'block_A01'):
+            total = get(sl, 'block_A01')
+            completed = get(sl, 'block_done')
+            width = completed.left + completed.width - total.left
+            inset = get(sl, 'block_done_value').left - completed.left
+            completed.left, completed.width = total.left, width
+            for key in ('block_done_value', 'block_done_label'):
+                shape = get(sl, key)
+                shape.left, shape.width = total.left + inset, width - 2 * inset
+            for key in ('block_A01', 'block_A01_value', 'block_A01_label'):
+                rm(get(sl, key))
 
     def funnel(self):
         M = self.M; sl = self.S('funnel'); base = M['started']
@@ -342,7 +367,7 @@ class Report:
             run_size(value, 12)
             for para in value.text_frame.paragraphs:
                 para.alignment = PP_ALIGN.RIGHT
-            run_color(value, ORANGE if loss else BLUE)
+            run_color(value, INK2)
             if has(sl, f'step{i:02d}_num'):
                 run_color(get(sl, f'step{i:02d}_num'), '8293A5')
             bar = get(sl, f'step{i:02d}_bar'); fill(bar, ORANGE if loss else BLUE)
@@ -379,24 +404,49 @@ class Report:
                       'уроки модуля; оранжевым — подтвержденное снижение.'
                       + (' ≥ — подтвержденный минимум из-за обновлений после среза.' if any(minimum_steps) else ''))
 
+    def recent_activity(self):
+        if not (self.M.get("first_dates") or self.M.get("done_dates")):
+            return 0, 0
+        cutoff = CH.P(self.M['snap'])
+        recent = cutoff - dt.timedelta(days=7)
+        return tuple(sum(recent < CH.P(stamp) <= cutoff for stamp in self.M.get(key, []))
+                     for key in ('first_dates', 'done_dates'))
+
     def pace(self):
         M = self.M; sl = self.S('pace')
         self.put(sl, 'sub', self.t('pace', 'sub'))
-        self.put(sl, 'A04_value', str(M['done'])); self.put(sl, 'A04_label', f'из {M["N"]} завершили курс')
-        cutoff = CH.P(M['snap'])
-        recent = cutoff - dt.timedelta(days=7)
-        counts = {key: sum(recent < CH.P(stamp) <= cutoff for stamp in M.get(key, []))
-                  for key in ('first_dates', 'done_dates')}
+        starts, finishes = self.recent_activity()
+        all_started = bool(M['N']) and M['started'] == M['N']
+        headline = f'Завершений: {finishes}' if all_started else f'Старты: {starts} · Завершения: {finishes}'
+        self.put(sl, 'A04_value', headline)
+        run_size(get(sl, 'A04_value'), 18)
+        self.put(sl, 'A04_label', 'за последние 7 дней')
+        series = self.ch.get('pace_series', {})
+        labels = self.ch.get('pace_labels', [])
+        peaks = {}
+        for name, values in series.items():
+            if len(labels) > 1 and max(values):
+                index = values.index(max(values))
+                peaks[name] = (index, labels[index], values[index])
         defaults = {
-            'C02': ['За последние 7 дней', f'Начали курс — {counts["first_dates"]}, завершили — {counts["done_dates"]}.'],
-            'C03': ['Пока не начали', f'{M["N"] - M["started"]} из {M["N"]} назначенных.'],
-            'C04': ['Продолжают обучение', f'{M["started"] - M["done"]} из {M["started"]} начавших.'],
+            'C02': ['Пик стартов', f'Период с {peaks["starts"][1]}: {peaks["starts"][2]}.'] if 'starts' in peaks else '',
+            'C03': ['Пик завершений', f'Период с {peaks["finishes"][1]}: {peaks["finishes"][2]}.'] if 'finishes' in peaks else '',
+            'C04': '',
         }
         for k, value in defaults.items():
             self.put(sl, f'{k}_block', self.t('pace', k) or value)
-        insight = ('Все участники начали курс. Теперь темп виден по завершениям.'
-                   if M['N'] and M['started'] == M['N']
-                   else f'За неделю курс начали {counts["first_dates"]}. Еще не начали {M["N"] - M["started"]} человек.')
+        if 'starts' in peaks and 'finishes' in peaks:
+            first_peak, last_peak = peaks['starts'][0], peaks['finishes'][0]
+            if first_peak < last_peak:
+                insight = 'Максимум завершений пришелся на более поздний период, чем максимум стартов.'
+            elif first_peak == last_peak:
+                insight = 'Максимум стартов и завершений пришелся на один период.'
+            else:
+                insight = 'Максимум завершений пришелся на более ранний период, чем максимум стартов.'
+        elif peaks:
+            insight = 'Последний период на графике может быть неполным. Сравнивайте полные периоды.'
+        else:
+            insight = 'Пока недостаточно периодов для сравнения темпа.'
         self.put(sl, 'so_what', self.t('pace', 'so_what') or insight)
         y = 6.5
         for k in ('C02', 'C03', 'C04'):
@@ -425,9 +475,9 @@ class Report:
         else:
             rm(chart)
             self.put(sl, 'chart_title', f'Начали {M["started"]} из {M["N"]}. Завершили {M["done"]}.')
-        note = f'Завершили {M["done"]} из {M["N"]}.'
+        note = ''
         if series and self.ch.get('pace_months'):
-            note += ' Подпись — начало периода.' if unit == 'week' else ' Подпись — дата.'
+            note = 'На оси — начало периода.' if unit == 'week' else 'На оси — дата.'
             note += ' Последний период показан до среза.'
         self.put(sl, 'chart_footnote', note)
         self.foot(sl, f'база — {M["N"]} назначенных. Старт — первое открытие урока.')
@@ -905,7 +955,13 @@ class Report:
             self.put(sl, f'easy{i}_topic', f'{c["tool"]} · кейс {c["case"]}')
             self.put(sl, f'easy{i}_value', f'{comma(c["avg"])} из 6 в среднем · полный балл у {c["full"]} из {n}')
         rest = [c for c in easy_all if c['full'] == n and c not in easy]
-        self.put(sl, 'sub', self.t('hard', 'sub') or ''); self.put(sl, 'so_what', self.t('hard', 'so_what'))
+        topics = lambda cases: ', '.join(dict.fromkeys(c['tool'].lower() for c in cases))
+        insight = (f'В отдельных кейсах выше баллы по темам: {topics(easy)}. '
+                   f'Для разбора ошибок подойдут кейсы по темам: {topics(hard)}.'
+                   if hard and easy and max(c['avg'] for c in easy) > min(c['avg'] for c in hard) else
+                   'По выбранным кейсам выраженной разницы в баллах нет.' if hard and easy else '')
+        self.put(sl, 'sub', self.t('hard', 'sub') or '')
+        self.put(sl, 'so_what', self.t('hard', 'so_what') or insight)
         self.foot(sl, f'база — {n} {plural(n, "участник", "участника", "участников")}, выполнивших тест. Кейс — до 6 баллов: по 3 за верно '
                       'выбранное лучшее и худшее решение.' +
                       (' Полный балл у всех также: ' + ', '.join(f'{c["tool"].lower()} · кейс {c["case"]}' for c in rest) + '.' if rest else ''))
@@ -979,11 +1035,33 @@ class Report:
                 label = re.sub(r'слайдах', lambda m: m[0][:-2] + 'е', label, flags=re.IGNORECASE)
             return (match['separator'] or '') + label + ', '.join(fragments)
 
-        visible_parts = {slide.part for slide in self.prs.slides}
+        slides = list(self.prs.slides)
+        slide_reference = re.compile(r'(?:см\.\s*)?слайд\s+(\d+)(?![\d–—-])', re.IGNORECASE)
+        visible_parts = {slide.part for slide in slides}
         for slide in self.prs.slides:
             for node in slide._element.iter(f'{{{A}}}t'):
                 if node.text and '{' in node.text:
-                    node.text = refs.sub(number, labeled.sub(resolve_label, node.text))
+                    original = node.text
+                    node.text = refs.sub(number, labeled.sub(resolve_label, original))
+                    run = node.getparent()
+                    if run.tag != f'{{{A}}}r':
+                        continue
+                    targets = {int(number(ref)) for ref in refs.finditer(original) if number(ref).isdigit()}
+                    matches = [m for m in slide_reference.finditer(node.text) if int(m[1]) in targets]
+                    if not matches:
+                        continue
+                    end = 0
+                    for match in matches:
+                        self.copy_reference_run(run, node.text[end:match.start()])
+                        target = slides[int(match[1]) - 1]
+                        copy_run = self.copy_reference_run(run, match[0])
+                        properties = copy_run.get_or_add_rPr()
+                        properties.set('u', 'none')
+                        link = properties.add_hlinkClick(slide.part.relate_to(target.part, RT.SLIDE))
+                        link.set('action', 'ppaction://hlinksldjump')
+                        end = match.end()
+                    self.copy_reference_run(run, node.text[end:])
+                    run.getparent().remove(run)
             # Remove click targets to slides deleted by the report's eligibility rules.
             removed = set()
             for link in list(slide._element.iter(f'{{{A}}}hlinkClick', f'{{{A}}}hlinkMouseOver')):
@@ -994,6 +1072,20 @@ class Report:
                     removed.add(rel_id)
             for rel_id in removed:
                 slide.part.drop_rel(rel_id)
+
+    @staticmethod
+    def copy_reference_run(run, text):
+        if not text:
+            return None
+        result = copy.deepcopy(run)
+        result.find('a:t', NS).text = text
+        properties = result.get_or_add_rPr()
+        for link in properties.findall('a:hlinkClick', NS):
+            properties.remove(link)
+        if properties.find('a:solidFill', NS) is None:
+            properties.get_or_change_to_solidFill().get_or_change_to_srgbClr().set('val', INK)
+        run.addprevious(result)
+        return result
 
     # ---------------------------------------------------------- проверки
     def qc(self):
