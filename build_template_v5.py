@@ -205,7 +205,12 @@ def status_extra(prs):
 
 def layout_status_blocks(s, vals):
     """Блоки справа: высота по данным, нулевые блоки убираются; минимум 2,6 см. Подпись — в верхней части блока."""
-    top, bottom, gap, mn = 0.5, 19.3, 0.39, 2.6
+    top, bottom, gap, mn = 5.3, 19.1, 0.32, 2.6
+    if has(s, "block_A01"):
+        place(get(s, "block_A01"), y=top, h=bottom - top)
+        center = (top + bottom) / 2
+        place(get(s, "block_A01_value"), y=center - 1.35)
+        place(get(s, "block_A01_label"), y=center + 0.35)
     keys = [k for k in ('done', 'proc', 'none') if vals.get(k, 0) > 0]
     for k in ('done', 'proc', 'none'):
         if k not in keys:
